@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Report, ReportStatus, ReportType, UserProfile, WizardData } from './types';
 import LoginView from './views/LoginView';
 import DashboardView from './views/DashboardView';
@@ -7,215 +7,29 @@ import WizardView from './views/WizardView';
 import ExportModal from './views/ExportModal';
 import ProfileView from './views/ProfileView';
 import { ToastContainer, ToastItem, ToastType } from './components/Toast';
+import { supabase } from './lib/supabase';
+import { fetchProfile } from './lib/auth';
+import { createReport, deleteReport, duplicateReport, fetchReports, updateReport } from './lib/reports';
 
 type View = 'login' | 'dashboard' | 'template' | 'wizard' | 'profile';
 
-const MOCK_REPORTS: Report[] = [
-  {
-    id: '1',
-    type: 'verificacion',
-    status: 'finalizado',
-    projectName: 'Edificio de Oficinas Apatitas',
-    address: 'Av. Apoquindo 3000, Piso 5',
-    commune: 'Las Condes',
-    city: 'Santiago',
-    region: 'Región Metropolitana',
-    utmX: '354.821',
-    utmY: '6.296.445',
-    client: 'Inmobiliaria Apatitas SpA',
-    clientRut: '76.234.567-8',
-    installationType: 'Edificio de oficinas',
-    date: '2024-03-15',
-    norms: ['RIC N°1', 'RIC N°5', 'DS 8/2019', 'NCh Elec 4/2003'],
-    instruments: [],
-    observations: [
-      { id: 'o1', text: 'Tablero general sin tapa de protección, incumpliendo RIC N°1 Art. 4.2.1', group: '' },
-      { id: 'o2', text: 'Circuitos sin identificación normativa, incumpliendo RIC N°1 Art. 4.2.8', group: '' },
-      { id: 'o3', text: 'Sistema de puesta a tierra deficiente, resistencia > 25 Ω', group: '' },
-    ],
-    worksRealized: [
-      { id: 'wr1', text: 'Cambio completo de alimentadores en tablero principal (3×35 mm² Cu)', group: 'Alimentador y subalimentador' },
-      { id: 'wr2', text: 'Instalación de interruptores diferenciales 30 mA en todos los circuitos de enchufes', group: 'Tableros' },
-      { id: 'wr3', text: 'Sistema de puesta a tierra con electrodo 5/8" × 1.80 m, conductor 35 mm² Cu desnudo', group: 'Puesta a tierra' },
-    ],
-    worksPending: [],
-    worksTodo: [],
-    tests: [
-      { id: 't1', type: 'continuidad', label: 'Continuidad de conductores', value: '0.08', unit: 'Ω', methodology: '', status: 'cumple' },
-      { id: 't2', type: 'aislacion', label: 'Resistencia de aislamiento', value: '>999', unit: 'MΩ', methodology: '', status: 'cumple' },
-      { id: 't3', type: 'tierra', label: 'Resistencia de puesta a tierra', value: '3.7', unit: 'Ω', methodology: '', status: 'cumple' },
-      { id: 't4', type: 'bucle', label: 'Impedancia de bucle de falla', value: '145', unit: 'mΩ', methodology: '', status: 'cumple' },
-      { id: 't5', type: 'diferencial', label: 'Verificación de diferenciales', value: '18', unit: 'ms', methodology: '', status: 'cumple' },
-    ],
-    photos: [
-      { id: 'p1', url: 'https://picsum.photos/seed/elec1/800/600', caption: 'TABLERO GENERAL / ESTADO INICIAL', order: 0 },
-      { id: 'p2', url: 'https://picsum.photos/seed/elec2/800/600', caption: 'TABLERO DE HABITACIONES / CAMBIO DE ALIMENTADORES', order: 1 },
-      { id: 'p3', url: 'https://picsum.photos/seed/elec3/800/600', caption: 'SISTEMA PUESTA A TIERRA EN CÁMARA DE REGISTRO', order: 2 },
-      { id: 'p4', url: 'https://picsum.photos/seed/elec4/800/600', caption: 'EMPALME AÉREO / VISTA EXTERIOR EDIFICIO', order: 3 },
-    ],
-    coverPhotoUrl: 'https://picsum.photos/seed/build1/400/250',
-    lastSaved: '2024-03-15T14:30:00Z',
-    exportHistory: [
-      { version: '1.0', format: 'docx', date: '2024-03-15', filename: 'informe_apatitas_v1.0.docx' },
-      { version: '1.1', format: 'pdf', date: '2024-03-16', filename: 'informe_apatitas_v1.1.pdf' },
-    ],
-    wizardStep: 8,
-  },
-  {
-    id: '2',
-    type: 'verificacion',
-    status: 'exportado',
-    projectName: 'Casa Habitacional Diego de Almagro',
-    address: 'Diego de Almagro 1234',
-    commune: 'Santiago',
-    city: 'Santiago',
-    region: 'Región Metropolitana',
-    utmX: '346.432',
-    utmY: '6.293.210',
-    client: 'Familia Rodríguez Pérez',
-    clientRut: '15.678.901-2',
-    installationType: 'Casa habitación',
-    date: '2024-02-28',
-    norms: ['RIC N°1', 'DS 8/2019'],
-    instruments: [],
-    observations: [],
-    worksRealized: [
-      { id: 'wr1', text: 'Reemplazo completo de instalación eléctrica interior, conductores XLPE 2,5 mm² Cu', group: '' },
-      { id: 'wr2', text: 'Tablero 12 circuitos con diferencial 2×63A 30 mA y termomagnéticas', group: 'Tableros' },
-    ],
-    worksPending: [],
-    worksTodo: [],
-    tests: [
-      { id: 't1', type: 'continuidad', label: 'Continuidad', value: '0.12', unit: 'Ω', methodology: '', status: 'cumple' },
-      { id: 't2', type: 'tierra', label: 'Puesta a tierra', value: '8.4', unit: 'Ω', methodology: '', status: 'cumple' },
-    ],
-    photos: [
-      { id: 'p1', url: 'https://picsum.photos/seed/house1/800/600', caption: 'FACHADA PRINCIPAL / VIVIENDA', order: 0 },
-      { id: 'p2', url: 'https://picsum.photos/seed/house2/800/600', caption: 'TABLERO GENERAL / INSTALACIÓN NUEVA', order: 1 },
-    ],
-    coverPhotoUrl: 'https://picsum.photos/seed/house1/400/250',
-    lastSaved: '2024-02-28T16:00:00Z',
-    exportHistory: [{ version: '1.0', format: 'pdf', date: '2024-02-28', filename: 'informe_almagro_v1.0.pdf' }],
-    wizardStep: 8,
-  },
-  {
-    id: '3',
-    type: 'inicial',
-    status: 'revision',
-    projectName: 'Centro Respiración San Antonio',
-    address: 'Costanera Norte 456',
-    commune: 'San Antonio',
-    city: 'San Antonio',
-    region: 'Región de Valparaíso',
-    utmX: '276.543',
-    utmY: '6.221.890',
-    client: 'Ministerio de Salud — CESFAM San Antonio',
-    clientRut: '61.002.000-3',
-    installationType: 'Centro de salud',
-    date: '2024-03-20',
-    norms: ['RIC N°1', 'RIC N°19', 'DS 8/2019', 'NCh 1552'],
-    instruments: [],
-    observations: [
-      { id: 'o1', text: 'Iluminación de emergencia ausente en pasillos de evacuación, incumpliendo RIC N°19', group: '' },
-      { id: 'o2', text: 'Tablero de distribución sin diagrama unilineal actualizado', group: '' },
-      { id: 'o3', text: 'Tomacorrientes sin protección diferencial en sala de procedimientos', group: '' },
-      { id: 'o4', text: 'Sistema UPS sin mantenimiento certificado, equipos críticos sin respaldo', group: '' },
-    ],
-    worksRealized: [],
-    worksPending: [
-      { id: 'wp1', text: 'Instalación de luminarias de emergencia LED en vías de evacuación (18 puntos)', group: '' },
-      { id: 'wp2', text: 'Actualización de tablero general con protecciones diferidas para equipos médicos', group: 'Tableros' },
-      { id: 'wp3', text: 'Sistema UPS 10 kVA para zona crítica UCI', group: '' },
-    ],
-    worksTodo: [],
-    tests: [],
-    photos: [
-      { id: 'p1', url: 'https://picsum.photos/seed/health1/800/600', caption: 'FACHADA PRINCIPAL / CESFAM SAN ANTONIO', order: 0 },
-      { id: 'p2', url: 'https://picsum.photos/seed/health2/800/600', caption: 'SALA DE URGENCIAS / TABLERO DE DISTRIBUCIÓN', order: 1 },
-      { id: 'p3', url: 'https://picsum.photos/seed/health3/800/600', caption: 'PASILLO PRINCIPAL / AUSENCIA LUCES EMERGENCIA', order: 2 },
-    ],
-    coverPhotoUrl: 'https://picsum.photos/seed/health1/400/250',
-    lastSaved: '2024-03-20T11:45:00Z',
-    exportHistory: [],
-    wizardStep: 6,
-  },
-  {
-    id: '4',
-    type: 'inicial',
-    status: 'borrador',
-    projectName: 'Nuevo Garaje AMECO',
-    address: 'Av. Industrial 789',
-    commune: 'Pudahuel',
-    city: 'Santiago',
-    region: 'Región Metropolitana',
-    utmX: '335.210',
-    utmY: '6.289.450',
-    client: 'AMECO Chile S.A.',
-    clientRut: '76.890.123-K',
-    installationType: 'Industrial',
-    date: '2024-03-22',
-    norms: ['RIC N°1', 'RIC N°5', 'DS 8/2019'],
-    instruments: [],
-    observations: [],
-    worksRealized: [],
-    worksPending: [],
-    worksTodo: [],
-    tests: [],
-    photos: [],
-    lastSaved: '2024-03-22T09:20:00Z',
-    exportHistory: [],
-    wizardStep: 2,
-  },
-  {
-    id: '5',
-    type: 'imagenes',
-    status: 'finalizado',
-    projectName: 'Residencial Jonás — Informe Fotográfico',
-    address: 'Los Arrayanes 234',
-    commune: 'La Florida',
-    city: 'Santiago',
-    region: 'Región Metropolitana',
-    utmX: '352.100',
-    utmY: '6.282.300',
-    client: 'Jonás Construcciones Ltda.',
-    clientRut: '77.123.456-1',
-    installationType: 'Edificio residencial',
-    date: '2024-03-18',
-    norms: [],
-    instruments: [],
-    observations: [],
-    worksRealized: [],
-    worksPending: [],
-    worksTodo: [],
-    tests: [],
-    photos: [
-      { id: 'p1', url: 'https://picsum.photos/seed/res1/800/600', caption: 'FACHADA PRINCIPAL / EDIFICIO RESIDENCIAL', order: 0 },
-      { id: 'p2', url: 'https://picsum.photos/seed/res2/800/600', caption: 'TABLERO GENERAL / PISO 1', order: 1 },
-      { id: 'p3', url: 'https://picsum.photos/seed/res3/800/600', caption: 'SALA DE MÁQUINAS / ASCENSOR', order: 2 },
-      { id: 'p4', url: 'https://picsum.photos/seed/res4/800/600', caption: 'MEDIDOR KWH / CÁMARA DE MEDICIÓN', order: 3 },
-      { id: 'p5', url: 'https://picsum.photos/seed/res5/800/600', caption: 'SISTEMA PUESTA A TIERRA / SUBTERRÁNEO', order: 4 },
-      { id: 'p6', url: 'https://picsum.photos/seed/res6/800/600', caption: 'EMPALME SUBTERRÁNEO / CANALIZACIÓN', order: 5 },
-    ],
-    coverPhotoUrl: 'https://picsum.photos/seed/res1/400/250',
-    lastSaved: '2024-03-18T17:00:00Z',
-    exportHistory: [{ version: '1.0', format: 'pdf', date: '2024-03-18', filename: 'informe_imagenes_jonas_v1.0.pdf' }],
-    wizardStep: 8,
-  },
-];
-
 export default function App() {
+  const [booting, setBooting] = useState(true);
   const [view, setView] = useState<View>('login');
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [reports, setReports] = useState<Report[]>(MOCK_REPORTS);
+  const [reports, setReports] = useState<Report[]>([]);
+  const [loadingReports, setLoadingReports] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<ReportType | null>(null);
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
   const [exportingReportId, setExportingReportId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  // Track draft ID for new (unsaved) reports being created
+  // Id del borrador en curso (informe nuevo que ya se guardó al menos una vez)
   const [draftId, setDraftId] = useState<string | null>(null);
+  const draftIdRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
 
   const showToast = useCallback((message: string, type: ToastType = 'info') => {
-    const id = String(Date.now());
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts(ts => [...ts, { id, message, type }]);
   }, []);
 
@@ -223,130 +37,215 @@ export default function App() {
     setToasts(ts => ts.filter(t => t.id !== id));
   }, []);
 
-  const handleLogin = (u: UserProfile) => {
-    setUser(u);
-    setView('dashboard');
-  };
+  const loadReports = useCallback(async () => {
+    setLoadingReports(true);
+    try {
+      setReports(await fetchReports());
+    } catch (e) {
+      showToast(`No se pudieron cargar los informes: ${(e as Error).message}`, 'error');
+    } finally {
+      setLoadingReports(false);
+    }
+  }, [showToast]);
+
+  // ---- Sesión: al cargar y ante cualquier cambio de auth ----
+  useEffect(() => {
+    let active = true;
+
+    const applySession = async (userId: string | null, email?: string) => {
+      if (!userId) {
+        if (!active) return;
+        setUser(null);
+        setReports([]);
+        setView('login');
+        setBooting(false);
+        return;
+      }
+      try {
+        const { user: profile } = await fetchProfile(userId, email);
+        if (!active) return;
+        setUser(profile);
+        setView(v => (v === 'login' ? 'dashboard' : v));
+        await loadReports();
+      } catch (e) {
+        if (active) showToast(`Error al cargar el perfil: ${(e as Error).message}`, 'error');
+      } finally {
+        if (active) setBooting(false);
+      }
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      applySession(data.session?.user.id ?? null, data.session?.user.email ?? undefined);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+        applySession(session?.user.id ?? null, session?.user.email ?? undefined);
+      } else if (event === 'SIGNED_OUT') {
+        applySession(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [loadReports, showToast]);
 
   const handleSelectTemplate = (type: ReportType) => {
     setSelectedTemplate(type);
     setEditingReportId(null);
     setDraftId(null);
+    draftIdRef.current = null;
     setView('wizard');
   };
 
   const handleEditReport = (id: string) => {
-    const r = reports.find(r => r.id === id);
-    if (r) {
-      setSelectedTemplate(r.type);
-      setEditingReportId(id);
-      setDraftId(null);
-      setView('wizard');
-    }
+    const r = reports.find(x => x.id === id);
+    if (!r) return;
+    setSelectedTemplate(r.type);
+    setEditingReportId(id);
+    setDraftId(null);
+    draftIdRef.current = null;
+    setView('wizard');
   };
 
-  const handleSaveDraft = useCallback((data: WizardData, step: number) => {
-    if (editingReportId) {
-      setReports(rs => rs.map(r =>
-        r.id === editingReportId
-          ? { ...r, ...wizardDataToReport(data), wizardStep: step, lastSaved: new Date().toISOString() }
-          : r
-      ));
-    } else {
-      // Persist new report as a draft so it's not lost
-      setReports(rs => {
-        const existingDraft = draftId ? rs.find(r => r.id === draftId) : null;
-        if (existingDraft) {
-          return rs.map(r =>
-            r.id === draftId
-              ? { ...r, ...wizardDataToReport(data), wizardStep: step, lastSaved: new Date().toISOString() }
-              : r
-          );
-        }
-        const newId = `draft-${Date.now()}`;
-        setDraftId(newId);
-        const newDraft: Report = {
-          ...wizardDataToReport(data),
-          id: newId,
+  // ---- Autoguardado del wizard ----
+  const handleSaveDraft = useCallback(async (data: WizardData, step: number) => {
+    if (!user) return;
+    if (savingRef.current) return; // evita choques entre autoguardados
+    savingRef.current = true;
+
+    const payload = {
+      ...wizardDataToReport(data),
+      wizardStep: step,
+      coverPhotoUrl: data.photos[0]?.url,
+    };
+
+    try {
+      const targetId = editingReportId ?? draftIdRef.current;
+      if (targetId) {
+        const saved = await updateReport(targetId, payload);
+        setReports(rs => rs.map(r => (r.id === saved.id ? saved : r)));
+      } else {
+        const saved = await createReport(user.id, {
+          ...payload,
           type: selectedTemplate!,
           status: 'borrador',
-          lastSaved: new Date().toISOString(),
           exportHistory: [],
-          wizardStep: step,
-          coverPhotoUrl: data.photos[0]?.url,
-        };
-        return [...rs, newDraft];
-      });
+        });
+        draftIdRef.current = saved.id;
+        setDraftId(saved.id);
+        setReports(rs => [saved, ...rs]);
+      }
+    } catch (e) {
+      showToast(`No se pudo guardar: ${(e as Error).message}`, 'error');
+    } finally {
+      savingRef.current = false;
     }
-  }, [editingReportId, draftId, selectedTemplate]);
+  }, [user, editingReportId, selectedTemplate, showToast]);
 
-  const handleFinishWizard = (data: WizardData) => {
-    const id = editingReportId || draftId || String(Date.now());
-    const newReport: Report = {
+  const handleFinishWizard = async (data: WizardData) => {
+    if (!user) return;
+    const payload = {
       ...wizardDataToReport(data),
-      id,
-      type: selectedTemplate!,
-      status: 'finalizado',
-      lastSaved: new Date().toISOString(),
-      exportHistory: editingReportId ? (reports.find(r => r.id === editingReportId)?.exportHistory ?? []) : [],
+      status: 'finalizado' as ReportStatus,
       wizardStep: 8,
       coverPhotoUrl: data.photos[0]?.url,
     };
-    setReports(rs => {
-      const exists = rs.find(r => r.id === id);
-      if (exists) return rs.map(r => r.id === id ? newReport : r);
-      return [...rs, newReport];
-    });
-    setDraftId(null);
-    setExportingReportId(id);
-    setView('dashboard');
-    showToast('Informe finalizado correctamente', 'success');
+    try {
+      const targetId = editingReportId ?? draftIdRef.current;
+      const saved = targetId
+        ? await updateReport(targetId, payload)
+        : await createReport(user.id, { ...payload, type: selectedTemplate!, exportHistory: [] });
+
+      setReports(rs => (rs.some(r => r.id === saved.id) ? rs.map(r => (r.id === saved.id ? saved : r)) : [saved, ...rs]));
+      setDraftId(null);
+      draftIdRef.current = null;
+      setEditingReportId(null);
+      setExportingReportId(saved.id);
+      setView('dashboard');
+      showToast('Informe finalizado correctamente', 'success');
+    } catch (e) {
+      showToast(`No se pudo finalizar el informe: ${(e as Error).message}`, 'error');
+    }
   };
 
-  const handleDeleteReport = (id: string) => {
-    const r = reports.find(r => r.id === id);
-    setReports(rs => rs.filter(r => r.id !== id));
-    showToast(`"${r?.projectName || 'Informe'}" eliminado`, 'info');
+  const handleDeleteReport = async (id: string) => {
+    const r = reports.find(x => x.id === id);
+    const prev = reports;
+    setReports(rs => rs.filter(x => x.id !== id));
+    try {
+      await deleteReport(id);
+      showToast(`"${r?.projectName || 'Informe'}" eliminado`, 'info');
+    } catch (e) {
+      setReports(prev);
+      showToast(`No se pudo eliminar: ${(e as Error).message}`, 'error');
+    }
   };
 
-  const handleChangeStatus = (id: string, status: ReportStatus) => {
-    setReports(rs => rs.map(r => r.id === id ? { ...r, status } : r));
+  const handleChangeStatus = async (id: string, status: ReportStatus) => {
     const labels: Record<ReportStatus, string> = {
       borrador: 'borrador', revision: 'en revisión', finalizado: 'finalizado', exportado: 'exportado',
     };
-    showToast(`Estado actualizado: ${labels[status]}`, 'success');
+    try {
+      const saved = await updateReport(id, { status });
+      setReports(rs => rs.map(r => (r.id === id ? saved : r)));
+      showToast(`Estado actualizado: ${labels[status]}`, 'success');
+    } catch (e) {
+      showToast(`No se pudo cambiar el estado: ${(e as Error).message}`, 'error');
+    }
   };
 
-  const handleDuplicateReport = (id: string) => {
-    const r = reports.find(r => r.id === id);
-    if (!r) return;
-    const copy: Report = {
-      ...r,
-      id: String(Date.now()),
-      projectName: `${r.projectName} (copia)`,
-      status: 'borrador',
-      exportHistory: [],
-      lastSaved: new Date().toISOString(),
-    };
-    setReports(rs => [copy, ...rs]);
-    showToast('Informe duplicado como borrador', 'success');
+  const handleDuplicateReport = async (id: string) => {
+    const r = reports.find(x => x.id === id);
+    if (!r || !user) return;
+    try {
+      const copy = await duplicateReport(user.id, r);
+      setReports(rs => [copy, ...rs]);
+      showToast('Informe duplicado como borrador', 'success');
+    } catch (e) {
+      showToast(`No se pudo duplicar: ${(e as Error).message}`, 'error');
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setUser(null);
+    setReports([]);
+    setView('login');
   };
 
   const exportingReport = exportingReportId ? reports.find(r => r.id === exportingReportId) : null;
 
-  const wizardInitialData =
-    editingReportId ? reportToWizardData(reports.find(r => r.id === editingReportId)!) :
-    draftId        ? reportToWizardData(reports.find(r => r.id === draftId)!)        :
-    undefined;
+  const wizardSource =
+    editingReportId ? reports.find(r => r.id === editingReportId) :
+    draftId         ? reports.find(r => r.id === draftId)         : undefined;
+  const wizardInitialData = wizardSource ? reportToWizardData(wizardSource) : undefined;
+
+  if (booting) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="flex items-center gap-3 text-slate-400">
+          <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          </svg>
+          <span className="text-sm">Cargando tu sesión…</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen">
-      {view === 'login' && <LoginView onLogin={handleLogin} />}
+      {view === 'login' && <LoginView showToast={showToast} />}
 
       {view === 'dashboard' && user && (
         <DashboardView
           user={user}
           reports={reports}
+          loading={loadingReports}
           onNewReport={() => setView('template')}
           onEditReport={handleEditReport}
           onExportReport={id => setExportingReportId(id)}
@@ -354,7 +253,7 @@ export default function App() {
           onChangeStatus={handleChangeStatus}
           onDuplicateReport={handleDuplicateReport}
           onProfile={() => setView('profile')}
-          onLogout={() => { setUser(null); setView('login'); }}
+          onLogout={handleLogout}
         />
       )}
 
@@ -388,23 +287,21 @@ export default function App() {
         <ExportModal
           report={exportingReport}
           onClose={() => setExportingReportId(null)}
-          onExport={(format, options) => {
-            setReports(rs => rs.map(r =>
-              r.id === exportingReport.id
-                ? {
-                    ...r,
-                    status: 'exportado',
-                    exportHistory: [...r.exportHistory, {
-                      version: `1.${r.exportHistory.length}`,
-                      format,
-                      date: new Date().toLocaleDateString('es-CL'),
-                      filename: `${options.filename}.${format}`,
-                    }],
-                  }
-                : r
-            ));
+          onExport={async (format, options) => {
+            const history = [...exportingReport.exportHistory, {
+              version: `1.${exportingReport.exportHistory.length}`,
+              format,
+              date: new Date().toLocaleDateString('es-CL'),
+              filename: `${options.filename}.${format}`,
+            }];
+            try {
+              const saved = await updateReport(exportingReport.id, { status: 'exportado', exportHistory: history });
+              setReports(rs => rs.map(r => (r.id === saved.id ? saved : r)));
+              showToast(`Informe exportado como ${format.toUpperCase()}`, 'success');
+            } catch (e) {
+              showToast(`No se pudo registrar la exportación: ${(e as Error).message}`, 'error');
+            }
             setExportingReportId(null);
-            showToast(`Informe exportado como ${format.toUpperCase()}`, 'success');
           }}
         />
       )}
