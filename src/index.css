@@ -1,0 +1,42 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --color-primary: #0C2D4E;
+  --color-primary-dark: #091F38;
+  --color-primary-light: #1A4A7A;
+  --color-primary-surface: #EEF4FB;
+  --color-accent: #F59E0B;
+  --color-accent-dark: #D97706;
+  --color-success: #16A34A;
+  --color-success-surface: #DCFCE7;
+  --color-danger: #DC2626;
+  --color-danger-surface: #FEE2E2;
+  --color-warning: #D97706;
+  --color-warning-surface: #FEF3C7;
+  --font-family-sans: 'Inter', system-ui, sans-serif;
+  --font-family-mono: 'JetBrains Mono', monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', system-ui, sans-serif;
+  background-color: #F1F5F9;
+  color: #1E293B;
+  -webkit-font-smoothing: antialiased;
+  margin: 0;
+  padding: 0;
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+
+input, textarea, select { font-family: inherit; }

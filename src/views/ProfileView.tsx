@@ -1,0 +1,480 @@
+import { useState, useRef } from 'react';
+import { UserProfile, Instrument, LicenseClass } from '../types';
+
+interface Props {
+  user: UserProfile;
+  onUpdate: (u: UserProfile) => void;
+  onBack: () => void;
+  showToast: (msg: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+const DEFAULT_INSTRUMENTS: Instrument[] = [
+  { id: 'i1', name: 'Multímetro', model: 'Fluke 87V', selected: true, calibrationDate: '2024-08-15' },
+  { id: 'i2', name: 'Med. Resistencia Aislación', model: 'Fluke 1507', selected: true, calibrationDate: '2024-08-15' },
+  { id: 'i3', name: 'Telurímetro', model: 'Fluke 1625-2', selected: true, calibrationDate: '2024-08-15' },
+  { id: 'i4', name: 'Luxómetro', model: 'Minipa MLM-1020', selected: false, calibrationDate: '' },
+  { id: 'i5', name: 'Certificador Metrel', model: 'Metrel MI 3102H', selected: false, calibrationDate: '' },
+  { id: 'i6', name: 'Pinza Amperimétrica', model: 'Fluke 376', selected: false, calibrationDate: '' },
+];
+
+const LICENSE_CLASSES: LicenseClass[] = ['A', 'B', 'D'];
+
+const LICENSE_DESCRIPTIONS: Record<LicenseClass, string> = {
+  A: 'Instalaciones de todo tipo, sin límite de potencia',
+  B: 'Instalaciones hasta 2.000 kVA',
+  D: 'Instalaciones domiciliarias y similares hasta 150 kW',
+};
+
+type ProfileTab = 'personal' | 'empresa' | 'instrumentos' | 'seguridad';
+
+export default function ProfileView({ user, onUpdate, onBack, showToast }: Props) {
+  const [tab, setTab] = useState<ProfileTab>('personal');
+  const [form, setForm] = useState({ ...user });
+  const [company, setCompany] = useState({ name: 'Electrotécnica Sur Ltda.', rut: '76.543.210-K', address: 'Av. Providencia 1650, Of. 301, Santiago', website: 'www.electrotecnica.cl' });
+  const [instruments, setInstruments] = useState<Instrument[]>(DEFAULT_INSTRUMENTS);
+  const [logoUrl, setLogoUrl] = useState('');
+  const [firmUrl, setFirmUrl] = useState('');
+  const logoRef = useRef<HTMLInputElement>(null);
+  const firmRef = useRef<HTMLInputElement>(null);
+  const [dirty, setDirty] = useState(false);
+
+  const patch = (p: Partial<typeof form>) => { setForm(f => ({ ...f, ...p })); setDirty(true); };
+  const patchCompany = (p: Partial<typeof company>) => { setCompany(c => ({ ...c, ...p })); setDirty(true); };
+
+  const handleSave = () => {
+    onUpdate({ ...user, ...form });
+    setDirty(false);
+    showToast('Perfil actualizado correctamente', 'success');
+  };
+
+  const toggleInstrument = (id: string) => {
+    setInstruments(ins => ins.map(i => i.id === id ? { ...i, selected: !i.selected } : i));
+    setDirty(true);
+  };
+  const updateCalib = (id: string, date: string) => {
+    setInstruments(ins => ins.map(i => i.id === id ? { ...i, calibrationDate: date } : i));
+    setDirty(true);
+  };
+  const updateModel = (id: string, model: string) => {
+    setInstruments(ins => ins.map(i => i.id === id ? { ...i, model } : i));
+    setDirty(true);
+  };
+
+  const TABS: { key: ProfileTab; label: string; icon: React.ReactElement }[] = [
+    {
+      key: 'personal', label: 'Personal',
+      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>,
+    },
+    {
+      key: 'empresa', label: 'Empresa',
+      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>,
+    },
+    {
+      key: 'instrumentos', label: 'Instrumentos',
+      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>,
+    },
+    {
+      key: 'seguridad', label: 'Seguridad',
+      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col">
+      {/* Header */}
+      <div className="bg-primary text-white">
+        <div className="max-w-2xl mx-auto px-4 py-4 flex items-center gap-3">
+          <button
+            onClick={onBack}
+            className="w-9 h-9 rounded-lg bg-primary-light/40 hover:bg-primary-light flex items-center justify-center transition-colors shrink-0"
+          >
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
+            </svg>
+          </button>
+          <div className="flex items-center gap-4 flex-1 min-w-0">
+            {/* Avatar */}
+            <div className="w-12 h-12 rounded-full bg-accent flex items-center justify-center text-primary-dark font-bold text-lg shrink-0">
+              {user.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
+            </div>
+            <div className="min-w-0">
+              <p className="font-bold leading-tight truncate">{user.name}</p>
+              <div className="flex items-center gap-2 mt-0.5">
+                <span className="text-xs bg-accent/20 text-accent px-2 py-0.5 rounded font-semibold border border-accent/30">
+                  Clase {user.licenseClass}
+                </span>
+                <span className="text-xs text-primary-surface/60">{user.rut}</span>
+              </div>
+            </div>
+          </div>
+          {dirty && (
+            <button
+              onClick={handleSave}
+              className="shrink-0 bg-accent hover:bg-accent-dark text-primary-dark px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
+            >
+              Guardar
+            </button>
+          )}
+        </div>
+
+        {/* Tabs */}
+        <div className="max-w-2xl mx-auto px-4 flex gap-0 border-t border-primary-light/30 overflow-x-auto">
+          {TABS.map(t => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`flex items-center gap-1.5 px-4 py-3 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                tab === t.key
+                  ? 'border-accent text-accent'
+                  : 'border-transparent text-primary-surface/60 hover:text-primary-surface/80'
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 max-w-2xl mx-auto w-full px-4 py-6 space-y-5">
+        {tab === 'personal' && (
+          <>
+            <Section title="Datos del instalador" subtitle="Información que aparece en los encabezados de tus informes">
+              <Field label="Nombre completo">
+                <Input value={form.name} onChange={e => patch({ name: e.target.value })} placeholder="Carlos Mendoza Rojas" />
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="RUT">
+                  <Input value={form.rut} onChange={e => patch({ rut: e.target.value })} placeholder="12.345.678-9" />
+                </Field>
+                <Field label="Teléfono">
+                  <Input value={form.phone} onChange={e => patch({ phone: e.target.value })} placeholder="+56 9 1234 5678" />
+                </Field>
+              </div>
+              <Field label="Correo electrónico">
+                <Input type="email" value={form.email} onChange={e => patch({ email: e.target.value })} placeholder="instalador@empresa.cl" />
+              </Field>
+            </Section>
+
+            <Section title="Licencia SEC" subtitle="Clase de instalador eléctrico habilitado">
+              <div className="grid grid-cols-3 gap-3">
+                {LICENSE_CLASSES.map(cls => (
+                  <button
+                    key={cls}
+                    onClick={() => patch({ licenseClass: cls })}
+                    className={`p-4 rounded-xl border-2 text-left transition-all ${
+                      form.licenseClass === cls
+                        ? 'border-primary bg-primary-surface shadow-sm'
+                        : 'border-slate-200 bg-white hover:border-primary/30'
+                    }`}
+                  >
+                    <p className={`text-xl font-black mb-1 ${form.licenseClass === cls ? 'text-primary' : 'text-slate-300'}`}>
+                      {cls}
+                    </p>
+                    <p className={`text-xs font-semibold ${form.licenseClass === cls ? 'text-primary' : 'text-slate-500'}`}>
+                      Clase {cls}
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1 leading-relaxed">{LICENSE_DESCRIPTIONS[cls]}</p>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-3 p-3 bg-primary-surface rounded-xl border border-primary/15 flex gap-2">
+                <svg className="w-4 h-4 text-primary shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+                <p className="text-xs text-primary-light">La clase de licencia aparece en el pie de página de cada informe junto a tu nombre.</p>
+              </div>
+            </Section>
+          </>
+        )}
+
+        {tab === 'empresa' && (
+          <>
+            <Section title="Datos de la empresa" subtitle="Aparece en la portada del informe">
+              <Field label="Nombre de la empresa">
+                <Input value={company.name} onChange={e => patchCompany({ name: e.target.value })} placeholder="Electrotécnica Sur Ltda." />
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="RUT empresa">
+                  <Input value={company.rut} onChange={e => patchCompany({ rut: e.target.value })} placeholder="76.543.210-K" />
+                </Field>
+                <Field label="Sitio web">
+                  <Input value={company.website} onChange={e => patchCompany({ website: e.target.value })} placeholder="www.empresa.cl" />
+                </Field>
+              </div>
+              <Field label="Dirección">
+                <Input value={company.address} onChange={e => patchCompany({ address: e.target.value })} placeholder="Av. Providencia 1650, Santiago" />
+              </Field>
+            </Section>
+
+            <Section title="Logo y firma" subtitle="Se incluyen en la portada y pie de página de los informes">
+              <div className="grid grid-cols-2 gap-4">
+                <UploadBox
+                  label="Logo empresa"
+                  hint="PNG/JPG, fondo blanco"
+                  url={logoUrl}
+                  onUpload={url => { setLogoUrl(url); setDirty(true); }}
+                  onClear={() => { setLogoUrl(''); setDirty(true); }}
+                  inputRef={logoRef}
+                  icon={
+                    <svg className="w-7 h-7 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>
+                      <polyline points="21 15 16 10 5 21"/>
+                    </svg>
+                  }
+                />
+                <UploadBox
+                  label="Firma digital"
+                  hint="PNG con fondo transparente"
+                  url={firmUrl}
+                  onUpload={url => { setFirmUrl(url); setDirty(true); }}
+                  onClear={() => { setFirmUrl(''); setDirty(true); }}
+                  inputRef={firmRef}
+                  icon={
+                    <svg className="w-7 h-7 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M20 20H7L3 3"/><path d="M6.5 17.5C8 16 8 13 9.5 10s3.5-4 5-3.5S17 9 17 11.5c0 3-2 5-3.5 5S11 15 11 13c0-2 2-3 4-2"/>
+                    </svg>
+                  }
+                />
+              </div>
+            </Section>
+          </>
+        )}
+
+        {tab === 'instrumentos' && (
+          <>
+            <Section
+              title="Mis instrumentos habituales"
+              subtitle="Se autocompletarán en el paso 2 de cada informe nuevo que crees"
+            >
+              <div className="space-y-3">
+                {instruments.map(inst => (
+                  <div
+                    key={inst.id}
+                    className={`rounded-xl border p-4 transition-all ${
+                      inst.selected ? 'border-primary/30 bg-primary-surface/40' : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <button
+                        onClick={() => toggleInstrument(inst.id)}
+                        className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-all ${
+                          inst.selected ? 'bg-primary border-primary' : 'border-slate-300 bg-white hover:border-primary/50'
+                        }`}
+                      >
+                        {inst.selected && (
+                          <svg className="w-3 h-3 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                            <polyline points="20 6 9 17 4 12"/>
+                          </svg>
+                        )}
+                      </button>
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <p className={`text-sm font-semibold ${inst.selected ? 'text-primary' : 'text-slate-500'}`}>
+                          {inst.name}
+                        </p>
+                        {inst.selected ? (
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-500 mb-1 block">Modelo</label>
+                              <input
+                                value={inst.model}
+                                onChange={e => updateModel(inst.id, e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-primary/40 bg-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-500 mb-1 block">Fecha calibración</label>
+                              <input
+                                type="date"
+                                value={inst.calibrationDate}
+                                onChange={e => updateCalib(inst.id, e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-primary/40 bg-white"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-400 font-mono">{inst.model}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {inst.selected && inst.calibrationDate && (
+                      <CalibStatus date={inst.calibrationDate} />
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <button
+                onClick={() => {
+                  const newId = `custom-${Date.now()}`;
+                  setInstruments(ins => [...ins, { id: newId, name: 'Nuevo instrumento', model: '', selected: true, calibrationDate: '' }]);
+                  setDirty(true);
+                }}
+                className="mt-3 w-full py-2.5 border-2 border-dashed border-slate-300 rounded-xl text-sm text-slate-500 hover:border-primary/50 hover:text-primary transition-colors flex items-center justify-center gap-2"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                Agregar instrumento
+              </button>
+            </Section>
+          </>
+        )}
+
+        {tab === 'seguridad' && (
+          <>
+            <Section title="Cambiar contraseña" subtitle="Utiliza una contraseña segura de al menos 8 caracteres">
+              <Field label="Contraseña actual">
+                <Input type="password" placeholder="••••••••" onChange={() => setDirty(true)} />
+              </Field>
+              <Field label="Nueva contraseña">
+                <Input type="password" placeholder="••••••••" onChange={() => setDirty(true)} />
+              </Field>
+              <Field label="Confirmar nueva contraseña">
+                <Input type="password" placeholder="••••••••" onChange={() => setDirty(true)} />
+              </Field>
+              <button className="w-full py-2.5 bg-primary hover:bg-primary-light text-white font-semibold rounded-xl text-sm transition-colors">
+                Cambiar contraseña
+              </button>
+            </Section>
+
+            <Section title="Sesiones activas" subtitle="Dispositivos donde tienes sesión iniciada">
+              {[
+                { device: 'Chrome — macOS', location: 'Santiago, Chile', time: 'Activo ahora', current: true },
+                { device: 'Safari — iPhone 15', location: 'Santiago, Chile', time: 'Hace 2 horas', current: false },
+              ].map((s, i) => (
+                <div key={i} className="flex items-center justify-between py-3 border-b border-slate-100 last:border-0">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${s.current ? 'bg-success-surface' : 'bg-slate-100'}`}>
+                      <svg className={`w-4 h-4 ${s.current ? 'text-success' : 'text-slate-400'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+                      </svg>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-slate-700">{s.device}</p>
+                      <p className="text-xs text-slate-400">{s.location} · {s.time}</p>
+                    </div>
+                  </div>
+                  {!s.current && (
+                    <button className="text-xs text-danger hover:text-danger font-medium">Cerrar</button>
+                  )}
+                  {s.current && <span className="text-xs text-success font-semibold">Este dispositivo</span>}
+                </div>
+              ))}
+            </Section>
+
+            <Section title="Zona de peligro" subtitle="">
+              <button className="w-full py-2.5 border border-danger/30 bg-danger-surface hover:bg-danger hover:text-white text-danger font-semibold rounded-xl text-sm transition-colors">
+                Eliminar cuenta
+              </button>
+            </Section>
+          </>
+        )}
+
+        {/* Save button bottom */}
+        {dirty && (
+          <div className="sticky bottom-0 pb-4">
+            <button
+              onClick={handleSave}
+              className="w-full py-3 bg-primary hover:bg-primary-light text-white font-bold rounded-xl shadow-lg transition-colors flex items-center justify-center gap-2"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+              Guardar cambios
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Sub-components ──────────────────────────────────────────────────────────
+
+function Section({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+      <div className="border-b border-slate-100 pb-3">
+        <p className="font-bold text-slate-900">{title}</p>
+        {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function Input({ className = '', ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      {...props}
+      className={`w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary/50 focus:bg-white focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300 ${className}`}
+    />
+  );
+}
+
+function UploadBox({ label, hint, url, onUpload, onClear, inputRef, icon }: {
+  label: string; hint: string; url: string;
+  onUpload: (url: string) => void; onClear: () => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  icon: React.ReactElement;
+}) {
+  if (url) {
+    return (
+      <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-50">
+        <img src={url} alt={label} className="w-full h-full object-contain p-3" />
+        <button onClick={onClear} className="absolute top-2 right-2 w-6 h-6 bg-danger/90 text-white rounded-full flex items-center justify-center">
+          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div
+      onClick={() => inputRef.current?.click()}
+      className="aspect-square border-2 border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center gap-2 cursor-pointer hover:border-primary/50 hover:bg-primary-surface/20 transition-all text-center p-3"
+    >
+      {icon}
+      <div>
+        <p className="text-xs font-semibold text-slate-500">{label}</p>
+        <p className="text-xs text-slate-400">{hint}</p>
+      </div>
+      <input ref={inputRef} type="file" accept="image/*" className="hidden"
+        onChange={e => { const f = e.target.files?.[0]; if (f) onUpload(URL.createObjectURL(f)); }} />
+    </div>
+  );
+}
+
+function CalibStatus({ date }: { date: string }) {
+  const calibDate = new Date(date);
+  const now = new Date();
+  const msPerYear = 365 * 24 * 60 * 60 * 1000;
+  const ageMs = now.getTime() - calibDate.getTime();
+  const isExpired = ageMs > msPerYear;
+  const isExpiringSoon = !isExpired && ageMs > msPerYear * 0.75;
+
+  if (!isExpired && !isExpiringSoon) return null;
+
+  return (
+    <div className={`mt-2 flex items-center gap-1.5 text-xs px-2 py-1 rounded-lg ${isExpired ? 'bg-danger-surface text-danger' : 'bg-warning-surface text-warning'}`}>
+      <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+        <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+      {isExpired ? 'Calibración vencida — actualizar urgente' : 'Calibración por vencer en los próximos 3 meses'}
+    </div>
+  );
+}
