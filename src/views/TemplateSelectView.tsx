@@ -58,6 +58,41 @@ const templates: { type: ReportType; title: string; subtitle: string; descriptio
   },
 ];
 
+function TemplateArtwork({ type }: { type: ReportType }) {
+  if (type === 'imagenes') {
+    return (
+      <svg className="absolute right-3 bottom-0 h-32 w-40 text-white/80" viewBox="0 0 160 128" fill="none" aria-hidden="true">
+        <rect x="22" y="22" width="108" height="82" rx="5" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="2" />
+        <circle cx="52" cy="48" r="9" fill="currentColor" fillOpacity=".7" />
+        <path d="m30 91 28-28 18 18 13-13 21 23H30Z" fill="currentColor" fillOpacity=".55" />
+        <rect x="10" y="14" width="108" height="82" rx="5" stroke="currentColor" strokeWidth="2" opacity=".3" />
+      </svg>
+    );
+  }
+
+  if (type === 'inicial') {
+    return (
+      <svg className="absolute right-3 bottom-0 h-32 w-40 text-white/80" viewBox="0 0 160 128" fill="none" aria-hidden="true">
+        <rect x="42" y="14" width="78" height="104" rx="5" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="2" />
+        <path d="M96 14v25h24" stroke="currentColor" strokeWidth="2" />
+        <path d="M56 56h48M56 70h48M56 84h32" stroke="currentColor" strokeWidth="5" strokeLinecap="round" opacity=".75" />
+        <circle cx="25" cy="85" r="16" fill="currentColor" fillOpacity=".15" stroke="currentColor" strokeWidth="2" />
+        <path d="m18 85 5 5 9-11" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg className="absolute right-3 bottom-0 h-32 w-40 text-white/80" viewBox="0 0 160 128" fill="none" aria-hidden="true">
+      <rect x="38" y="13" width="82" height="105" rx="5" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="2" />
+      <path d="M91 13v25h29" stroke="currentColor" strokeWidth="2" />
+      <path d="M53 62h52M53 76h52M53 90h38" stroke="currentColor" strokeWidth="5" strokeLinecap="round" opacity=".75" />
+      <path d="M25 28v22M14 39h22" stroke="currentColor" strokeWidth="3" strokeLinecap="round" opacity=".7" />
+      <path d="m16 104 16-18 12 12 10-11 18 17H16Z" fill="currentColor" fillOpacity=".55" />
+    </svg>
+  );
+}
+
 export default function TemplateSelectView({ onSelect, onBack }: Props) {
   return (
     <div className="min-h-screen bg-slate-100">
@@ -87,19 +122,22 @@ export default function TemplateSelectView({ onSelect, onBack }: Props) {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-3">
           {templates.map(t => (
             <button
               key={t.type}
               onClick={() => onSelect(t.type)}
-              className="text-left bg-white rounded-2xl border border-slate-200 overflow-hidden hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all group focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="group self-start overflow-hidden rounded-2xl border border-slate-200 bg-white text-left transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
             >
-              {/* Card header with gradient */}
-              <div className={`bg-gradient-to-br ${t.color} p-6 flex items-center justify-between`}>
-                <div className="text-white opacity-90">{t.icon}</div>
-                <svg className="w-5 h-5 text-white/50 group-hover:text-white group-hover:translate-x-0.5 transition-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              {/* Stable artwork area: each template has its own visual language. */}
+              <div className={`relative flex aspect-[5/2] min-h-36 w-full items-start justify-between overflow-hidden bg-gradient-to-br ${t.color} p-6`}>
+                <div className="relative z-10 text-white opacity-90">{t.icon}</div>
+                <div className="relative z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/10">
+                  <svg className="w-5 h-5 text-white/70 group-hover:text-white group-hover:translate-x-0.5 transition-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
-                </svg>
+                  </svg>
+                </div>
+                <TemplateArtwork type={t.type} />
               </div>
 
               <div className="p-5">

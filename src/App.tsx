@@ -289,7 +289,7 @@ export default function App() {
           report={exportingReport}
           onClose={() => setExportingReportId(null)}
           onExport={async (format, options) => {
-            await exportReport(exportingReport, format, options);
+            await exportReport(exportingReport, user!, format, options);
             const history = [...exportingReport.exportHistory, {
               version: `1.${exportingReport.exportHistory.length}`,
               format,
