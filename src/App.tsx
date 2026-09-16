@@ -10,6 +10,7 @@ import { ToastContainer, ToastItem, ToastType } from './components/Toast';
 import { supabase } from './lib/supabase';
 import { fetchProfile } from './lib/auth';
 import { createReport, deleteReport, duplicateReport, fetchReports, updateReport } from './lib/reports';
+import { exportReport } from './lib/export';
 
 type View = 'login' | 'dashboard' | 'template' | 'wizard' | 'profile';
 
@@ -288,6 +289,7 @@ export default function App() {
           report={exportingReport}
           onClose={() => setExportingReportId(null)}
           onExport={async (format, options) => {
+            await exportReport(exportingReport, format, options);
             const history = [...exportingReport.exportHistory, {
               version: `1.${exportingReport.exportHistory.length}`,
               format,

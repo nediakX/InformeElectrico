@@ -1,16 +1,11 @@
 import { useState } from 'react';
 import { Report } from '../types';
+import { ExportOptions } from '../lib/export';
 
 interface Props {
   report: Partial<Report>;
   onClose: () => void;
-  onExport: (format: 'pdf' | 'docx', options: ExportOptions) => void;
-}
-
-interface ExportOptions {
-  includeIndex: boolean;
-  includeCoverLogo: boolean;
-  filename: string;
+  onExport: (format: 'pdf' | 'docx', options: ExportOptions) => Promise<void>;
 }
 
 const EXPORT_HISTORY = [
@@ -27,16 +22,19 @@ export default function ExportModal({ report, onClose, onExport }: Props) {
   });
   const [exporting, setExporting] = useState(false);
   const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true);
-    setTimeout(() => {
+    setError(null);
+    try {
+      await onExport(format, options);
       setExporting(false);
       setDone(true);
-      setTimeout(() => {
-        onExport(format, options);
-      }, 1500);
-    }, 2200);
+    } catch (e) {
+      setExporting(false);
+      setError((e as Error).message || 'No se pudo generar el documento.');
+    }
   };
 
   return (
@@ -150,6 +148,7 @@ export default function ExportModal({ report, onClose, onExport }: Props) {
               </div>
 
               {/* Action buttons */}
+              {error && <p className="text-sm text-danger bg-danger-surface rounded-lg px-3 py-2">{error}</p>}
               <div className="flex gap-2 pt-1">
                 <button
                   onClick={handleExport}
