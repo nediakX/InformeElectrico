@@ -6,6 +6,7 @@ export interface ToastItem {
   id: string;
   message: string;
   type: ToastType;
+  action?: { label: string; onClick: () => void };
 }
 
 const ICONS: Record<ToastType, React.ReactElement> = {
@@ -49,6 +50,14 @@ function ToastEntry({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: st
     <div className={`flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl min-w-[260px] max-w-xs animate-[slideUp_0.2s_ease] ${STYLES[toast.type]}`}>
       {ICONS[toast.type]}
       <p className="text-sm font-medium flex-1 leading-snug">{toast.message}</p>
+      {toast.action && (
+        <button
+          onClick={() => { toast.action?.onClick(); onDismiss(toast.id); }}
+          className="shrink-0 rounded-lg border border-current/30 px-2 py-1 text-xs font-bold hover:bg-black/10 transition-colors"
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button
         onClick={() => onDismiss(toast.id)}
         className="opacity-60 hover:opacity-100 transition-opacity ml-1 shrink-0"

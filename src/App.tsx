@@ -30,9 +30,9 @@ export default function App() {
   const savingRef = useRef(false);
   const profileNoticeUserRef = useRef<string | null>(null);
 
-  const showToast = useCallback((message: string, type: ToastType = 'info') => {
+  const showToast = useCallback((message: string, type: ToastType = 'info', action?: ToastItem['action']) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts(ts => [...ts, { id, message, type }]);
+    setToasts(ts => [...ts, { id, message, type, action }]);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -71,7 +71,10 @@ export default function App() {
         const profileNeedsUpdate = !profile.name.trim() || !profile.rut.trim() || !profile.company.trim() || !profileData.company.rut.trim();
         if (profileNeedsUpdate && profileNoticeUserRef.current !== userId) {
           profileNoticeUserRef.current = userId;
-          showToast('Completa o actualiza tus datos personales y de empresa desde Mi perfil.', 'warning');
+          showToast('Completa o actualiza tus datos personales y de empresa desde Mi perfil.', 'warning', {
+            label: 'Completar datos',
+            onClick: () => setView('profile'),
+          });
         }
         setView(v => (v === 'login' ? 'dashboard' : v));
         await loadReports();
@@ -338,7 +341,6 @@ function wizardDataToReport(data: WizardData): Omit<Report, 'id' | 'type' | 'sta
     projectName: data.projectName,
     address: data.address,
     commune: data.commune,
-    city: data.city,
     region: data.region,
     utmX: data.utmX,
     utmY: data.utmY,
@@ -365,7 +367,6 @@ function reportToWizardData(report: Report): Partial<WizardData> {
     clientRut: report.clientRut || '',
     address: report.address,
     commune: report.commune,
-    city: report.city,
     region: report.region,
     utmX: report.utmX,
     utmY: report.utmY,

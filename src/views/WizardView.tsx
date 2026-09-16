@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { ReportType, WizardData, Instrument, BulletItem, TestResult, PhotoItem } from '../types';
 import { WizardProgress, AutoSaveIndicator, BulletEditor, PhotoCard, TestResultRow } from '../components/SharedComponents';
+import { CHILE_REGIONS, COMMUNES_BY_REGION } from '../data/chileLocations';
+import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import type { LatLngExpression } from 'leaflet';
 
 interface Props {
   reportType: ReportType;
@@ -55,13 +58,6 @@ const DEFAULT_TESTS: TestResult[] = [
   { id: 't5', type: 'diferencial', label: 'Verificación de diferenciales', value: '', unit: 'ms', methodology: 'Ensayo de disparo de interruptores diferenciales conforme RIC N°1 Art. 4.3.9. Corriente de ensayo 30 mA, disparo máximo 300 ms.', status: 'pendiente' },
 ];
 
-const DEMO_PHOTOS: PhotoItem[] = [
-  { id: 'p1', url: 'https://picsum.photos/seed/elec1/800/600', caption: 'TABLERO GENERAL / ESTADO INICIAL', order: 0 },
-  { id: 'p2', url: 'https://picsum.photos/seed/elec2/800/600', caption: 'EMPALME AÉREO / VISTA EXTERIOR', order: 1 },
-  { id: 'p3', url: 'https://picsum.photos/seed/elec3/800/600', caption: 'SISTEMA PUESTA A TIERRA EN CÁMARA DE REGISTRO', order: 2 },
-  { id: 'p4', url: 'https://picsum.photos/seed/elec4/800/600', caption: 'TABLERO DE HABITACIONES / CAMBIO DE ALIMENTADORES', order: 3 },
-];
-
 let photoIdCounter = 100;
 
 function defaultWizardData(): WizardData {
@@ -72,7 +68,6 @@ function defaultWizardData(): WizardData {
     clientRut: '',
     address: '',
     commune: '',
-    city: '',
     region: 'Región Metropolitana',
     utmX: '',
     utmY: '',
@@ -87,7 +82,7 @@ function defaultWizardData(): WizardData {
     schemaUrl: '',
     calcUrl: '',
     tests: DEFAULT_TESTS,
-    photos: DEMO_PHOTOS,
+    photos: [],
   };
 }
 
@@ -271,6 +266,8 @@ export default function WizardView({ reportType, initialData, onSaveDraft, onFin
 // ─── Step 1: Datos Generales ─────────────────────────────────────────────────
 
 function Step1General({ data, update }: { data: WizardData; update: (p: Partial<WizardData>) => void }) {
+  const selectedPoint = data.utmX && data.utmY ? [Number(data.utmY), Number(data.utmX)] as LatLngExpression : null;
+
   const useGPS = () => {
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(pos => {
@@ -324,28 +321,24 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
             <input value={data.address} onChange={e => update({ address: e.target.value })}
               placeholder="Av. Apoquindo 3000, dpto. 502" className={inputClass} />
           </FieldGroup>
-          <div className="grid grid-cols-2 gap-3">
-            <FieldGroup label="Comuna">
-              <input value={data.commune} onChange={e => update({ commune: e.target.value })}
-                placeholder="Las Condes" className={inputClass} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FieldGroup label="Región">
+              <select value={data.region} onChange={e => update({ region: e.target.value, commune: '' })} className={inputClass}>
+                {CHILE_REGIONS.map(r => <option key={r}>{r}</option>)}
+              </select>
             </FieldGroup>
-            <FieldGroup label="Ciudad">
-              <input value={data.city} onChange={e => update({ city: e.target.value })}
-                placeholder="Santiago" className={inputClass} />
+            <FieldGroup label="Comuna">
+              <select value={data.commune} onChange={e => update({ commune: e.target.value })} className={inputClass}>
+                <option value="">Selecciona una comuna</option>
+                {data.commune && !COMMUNES_BY_REGION[data.region]?.includes(data.commune) && <option value={data.commune}>{data.commune}</option>}
+                {(COMMUNES_BY_REGION[data.region] ?? []).map(commune => <option key={commune} value={commune}>{commune}</option>)}
+              </select>
             </FieldGroup>
           </div>
-          <FieldGroup label="Región">
-            <select value={data.region} onChange={e => update({ region: e.target.value })} className={inputClass}>
-              {['Región Metropolitana', 'Región de Valparaíso', 'Región del Biobío', 'Región de La Araucanía', 'Región de Los Lagos', 'Región de Antofagasta', 'Región de Atacama', 'Región de Coquimbo', "Región del O'Higgins", 'Región del Maule', 'Región de Los Ríos', 'Región de Arica y Parinacota', 'Región de Tarapacá', 'Región de Aysén', 'Región de Magallanes'].map(r => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-          </FieldGroup>
 
-          {/* UTM */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Coordenadas UTM</label>
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Ubicación en el mapa</label>
               <button
                 onClick={useGPS}
                 className="flex items-center gap-1 text-xs text-primary hover:text-primary-light font-semibold"
@@ -353,27 +346,36 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
                 </svg>
-                Usar mi ubicación
+                Usar mi ubicación actual
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">E</span>
-                <input value={data.utmX} onChange={e => update({ utmX: e.target.value })}
-                  placeholder="356.421" className={`${inputClass} pl-7 font-mono`} />
-              </div>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">N</span>
-                <input value={data.utmY} onChange={e => update({ utmY: e.target.value })}
-                  placeholder="6.298.765" className={`${inputClass} pl-7 font-mono`} />
-              </div>
+            <div className="h-64 overflow-hidden rounded-xl border border-slate-200">
+              <MapContainer center={selectedPoint ?? [-33.45, -70.66]} zoom={selectedPoint ? 15 : 5} scrollWheelZoom className="h-full w-full">
+                <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                <MapClickHandler onSelect={(lat, lng) => update({ utmX: lng.toFixed(6), utmY: lat.toFixed(6) })} />
+                <MapCenter point={selectedPoint} />
+                {selectedPoint && <CircleMarker center={selectedPoint} radius={9} pathOptions={{ color: '#0C2D4E', fillColor: '#F59E0B', fillOpacity: 1 }} />}
+              </MapContainer>
             </div>
-            <p className="text-xs text-slate-400 mt-1">Huso 19S — Datum WGS84</p>
+            <p className="mt-1 text-xs text-slate-400">Haz clic en el mapa para seleccionar el punto. Coordenadas guardadas en WGS84.</p>
           </div>
         </div>
       </Card>
     </div>
   );
+}
+
+function MapClickHandler({ onSelect }: { onSelect: (lat: number, lng: number) => void }) {
+  useMapEvents({ click: event => onSelect(event.latlng.lat, event.latlng.lng) });
+  return null;
+}
+
+function MapCenter({ point }: { point: LatLngExpression | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (point) map.flyTo(point, Math.max(map.getZoom(), 15), { duration: 0.6 });
+  }, [map, point]);
+  return null;
 }
 
 // ─── Step 2: Normas e Instrumentos ──────────────────────────────────────────
@@ -436,19 +438,19 @@ function Step2Norms({ data, update }: { data: WizardData; update: (p: Partial<Wi
                   )}
                 </button>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
                       <p className={`text-sm font-semibold ${inst.selected ? 'text-primary' : 'text-slate-500'}`}>{inst.name}</p>
                       <p className="text-xs text-slate-400 font-mono">{inst.model}</p>
                     </div>
                     {inst.selected && (
-                      <div className="shrink-0">
+                      <div className="w-full shrink-0 sm:w-auto">
                         <label className="text-xs text-slate-500 block mb-0.5">Calibración</label>
                         <input
                           type="date"
                           value={inst.calibrationDate}
                           onChange={e => updateCalibDate(inst.id, e.target.value)}
-                          className="text-xs border border-slate-200 rounded-lg px-2 py-1 outline-none focus:border-primary/40 bg-white w-36"
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs outline-none focus:border-primary/40 sm:w-36"
                         />
                       </div>
                     )}
@@ -1056,7 +1058,7 @@ function SectionHeader({ icon, title, subtitle }: { icon: string; title: string;
 }
 
 function Card({ children }: { children: React.ReactNode }) {
-  return <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">{children}</div>;
+  return <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">{children}</div>;
 }
 
 function FieldGroup({ label, children }: { label: string; children: React.ReactNode }) {

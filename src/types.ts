@@ -59,7 +59,6 @@ export interface Report {
   projectName: string;
   address: string;
   commune: string;
-  city: string;
   region: string;
   utmX: string;
   utmY: string;
@@ -89,7 +88,6 @@ export interface WizardData {
   clientRut: string;
   address: string;
   commune: string;
-  city: string;
   region: string;
   utmX: string;
   utmY: string;

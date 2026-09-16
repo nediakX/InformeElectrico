@@ -219,10 +219,10 @@ const spacer = () => new Paragraph({ children: [] });
 // ---------------------------------------------------------------------------
 
 function ubicacion(report: Report): string {
-  return [report.address, report.commune, report.city, report.region].filter(Boolean).join(', ');
+  return [report.address, report.commune, report.region].filter(Boolean).join(', ');
 }
 
-function coordenadasUtm(report: Report): string {
+function coordenadasGeograficas(report: Report): string {
   return [report.utmX, report.utmY].filter(Boolean).join(' ; ');
 }
 
@@ -276,7 +276,7 @@ async function buildCover(report: Report, creator: ExportCreator): Promise<(Para
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 320 },
-      children: [new TextRun({ text: `Coordenadas UTM: ${coordenadasUtm(report) || '[XXXXXX ; XXXXXXX]'}`, size: 22 })],
+      children: [new TextRun({ text: `Coordenadas geográficas: ${coordenadasGeograficas(report) || '[Latitud ; Longitud]'}`, size: 22 })],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -779,7 +779,7 @@ async function exportPdf(report: Report, creator: ExportCreator, options: Export
   y = addPdfText(pdf, 'INSTALACIÓN ELÉCTRICA', y + 2, { size: 13, align: 'center', color: blue });
   y = addPdfText(pdf, reportTitle(report).toUpperCase(), y + 14, { size: 12, align: 'center' });
   y = addPdfText(pdf, `${ubicacion(report) || '[Dirección – Comuna – Región]'}`, y + 4, { align: 'center' });
-  y = addPdfText(pdf, `Coordenadas UTM: ${coordenadasUtm(report) || '[XXXXXX ; XXXXXXX]'}`, y, { align: 'center' });
+  y = addPdfText(pdf, `Coordenadas geográficas: ${coordenadasGeograficas(report) || '[Latitud ; Longitud]'}`, y, { align: 'center' });
   y = addPdfText(pdf, (report.installationType || '[Tipo de instalación]').toUpperCase(), y + 8, { align: 'center', italic: true });
   if (report.coverPhotoUrl) {
     const coverImage = await loadImage(report.coverPhotoUrl);

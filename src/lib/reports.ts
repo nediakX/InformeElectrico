@@ -35,6 +35,7 @@ interface ReportRow {
 }
 
 export function rowToReport(row: ReportRow): Report {
+  const photos = (row.photos ?? []).filter(photo => !photo.url.includes('picsum.photos'));
   return {
     id: row.id,
     type: row.type,
@@ -42,7 +43,6 @@ export function rowToReport(row: ReportRow): Report {
     projectName: row.project_name ?? '',
     address: row.address ?? '',
     commune: row.commune ?? '',
-    city: row.city ?? '',
     region: row.region ?? '',
     utmX: row.utm_x ?? '',
     utmY: row.utm_y ?? '',
@@ -57,8 +57,8 @@ export function rowToReport(row: ReportRow): Report {
     worksPending: row.works_pending ?? [],
     worksTodo: row.works_todo ?? [],
     tests: row.tests ?? [],
-    photos: row.photos ?? [],
-    coverPhotoUrl: row.cover_photo_url ?? undefined,
+    photos,
+    coverPhotoUrl: row.cover_photo_url && !row.cover_photo_url.includes('picsum.photos') ? row.cover_photo_url : undefined,
     lastSaved: row.updated_at,
     exportHistory: row.export_history ?? [],
     wizardStep: row.wizard_step ?? 1,
@@ -73,7 +73,6 @@ function reportToRow(r: Partial<Report>): Record<string, unknown> {
   if (r.projectName !== undefined) row.project_name = r.projectName;
   if (r.address !== undefined) row.address = r.address;
   if (r.commune !== undefined) row.commune = r.commune;
-  if (r.city !== undefined) row.city = r.city;
   if (r.region !== undefined) row.region = r.region;
   if (r.utmX !== undefined) row.utm_x = r.utmX;
   if (r.utmY !== undefined) row.utm_y = r.utmY;
