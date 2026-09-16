@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
 import { UserProfile, Instrument, LicenseClass } from '../types';
-import { CompanyData, fetchInstruments, fetchProfile, saveProfile } from '../lib/auth';
+import { CompanyData, deleteAccount, fetchInstruments, fetchProfile, saveProfile } from '../lib/auth';
 
 interface Props {
   user: UserProfile;
   onUpdate: (u: UserProfile) => void;
   onBack: () => void;
   showToast: (msg: string, type?: 'success' | 'info' | 'error') => void;
+  onAccountDeleted: () => void;
 }
 
 const LICENSE_CLASSES: LicenseClass[] = ['A', 'B', 'D'];
@@ -19,7 +20,7 @@ const LICENSE_DESCRIPTIONS: Record<LicenseClass, string> = {
 
 type ProfileTab = 'personal' | 'empresa' | 'instrumentos' | 'seguridad';
 
-export default function ProfileView({ user, onUpdate, onBack, showToast }: Props) {
+export default function ProfileView({ user, onUpdate, onBack, showToast, onAccountDeleted }: Props) {
   const [tab, setTab] = useState<ProfileTab>('personal');
   const [form, setForm] = useState({ ...user });
   const [company, setCompany] = useState<CompanyData>({ name: '', rut: '', address: '', website: '', logoUrl: '', signatureUrl: '' });
@@ -29,6 +30,9 @@ export default function ProfileView({ user, onUpdate, onBack, showToast }: Props
   const logoRef = useRef<HTMLInputElement>(null);
   const firmRef = useRef<HTMLInputElement>(null);
   const [dirty, setDirty] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -369,7 +373,7 @@ export default function ProfileView({ user, onUpdate, onBack, showToast }: Props
             </Section>
 
             <Section title="Zona de peligro" subtitle="">
-              <button className="w-full py-2.5 border border-danger/30 bg-danger-surface hover:bg-danger hover:text-white text-danger font-semibold rounded-xl text-sm transition-colors">
+              <button onClick={() => setDeleteModalOpen(true)} className="w-full py-2.5 border border-danger/30 bg-danger-surface hover:bg-danger hover:text-white text-danger font-semibold rounded-xl text-sm transition-colors">
                 Eliminar cuenta
               </button>
             </Section>
@@ -391,6 +395,39 @@ export default function ProfileView({ user, onUpdate, onBack, showToast }: Props
           </div>
         )}
       </div>
+
+      {deleteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !deletingAccount && setDeleteModalOpen(false)} />
+          <div className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900">¿Eliminar tu cuenta?</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">Esta acción eliminará tu cuenta y tus informes. Confirma con tu contraseña para continuar.</p>
+            <label className="mt-5 block text-xs font-semibold uppercase tracking-wide text-slate-600">Contraseña actual</label>
+            <Input type="password" value={deletePassword} onChange={e => setDeletePassword(e.target.value)} placeholder="••••••••" autoFocus />
+            <div className="mt-5 flex gap-2">
+              <button onClick={() => setDeleteModalOpen(false)} disabled={deletingAccount} className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
+              <button
+                onClick={async () => {
+                  if (!deletePassword) return showToast('Ingresa tu contraseña para confirmar.', 'error');
+                  setDeletingAccount(true);
+                  try {
+                    await deleteAccount(user.email, deletePassword);
+                    showToast('Cuenta eliminada correctamente.', 'success');
+                    onAccountDeleted();
+                  } catch (error) {
+                    showToast((error as Error).message, 'error');
+                    setDeletingAccount(false);
+                  }
+                }}
+                disabled={deletingAccount}
+                className="flex-1 rounded-xl bg-danger py-2.5 text-sm font-semibold text-white hover:bg-danger/90 disabled:opacity-60"
+              >
+                {deletingAccount ? 'Eliminando...' : 'Eliminar cuenta'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

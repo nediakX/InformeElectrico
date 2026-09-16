@@ -293,6 +293,8 @@ export function PhotoCard({ photo, onAdd, onCaptionChange, onRemove, index }: Ph
         <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={() => onRemove(photo.id)}
+            tabIndex={-1}
+            aria-label={`Eliminar foto ${index + 1}`}
             className="w-7 h-7 rounded-full bg-danger/90 text-white flex items-center justify-center hover:bg-danger shadow"
           >
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">

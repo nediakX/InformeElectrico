@@ -45,6 +45,7 @@ type ReportExt = Report & Partial<{
   distributorCompany: string;
   supplyType: string;
   installedPowerKw: string;
+  voltageLevel: string;
   buildingDescription: string;
   materialsPrincipales: string;
   loadCircuits: Array<{ name: string; powerW?: string | number; currentA?: string | number; conductorMm2?: string; protection?: string; voltageDropPct?: string | number }>;
@@ -356,6 +357,7 @@ function buildGeneralidades(report: Report, creator: ExportCreator): (Paragraph 
     campo('N° de empalme / cliente distribuidora:', r.meterNumber, '[N°]'),
     campo('Empresa distribuidora:', r.distributorCompany, '[Nombre]'),
     campo('Tipo de empalme:', r.supplyType, '[Monofásico / trifásico – capacidad en A]'),
+    campo('Nivel de tensión:', r.voltageLevel, '[Baja tensión / Media tensión / Alta tensión]'),
     campo('Potencia instalada estimada:', r.installedPowerKw, '[kW]'),
     campo('Fecha de inspección:', report.date, '[DD.MM.AAAA]'),
     h2('1.4 Normas y estándares aplicables'),
@@ -824,6 +826,7 @@ async function exportPdf(report: Report, creator: ExportCreator, options: Export
   y = addPdfText(pdf, `N° de empalme / cliente distribuidora: ${val(r.meterNumber)}`, y);
   y = addPdfText(pdf, `Empresa distribuidora: ${val(r.distributorCompany)}`, y);
   y = addPdfText(pdf, `Tipo de empalme: ${val(r.supplyType)}`, y);
+  y = addPdfText(pdf, `Nivel de tensión: ${val(r.voltageLevel, 'Baja tensión')}`, y);
   y = addPdfText(pdf, `Potencia instalada estimada: ${val(r.installedPowerKw)}`, y);
   y = addPdfText(pdf, `Fecha de inspección: ${val(report.date)}`, y);
   y = pdfHeading(pdf, '1.4 Normas y estándares aplicables', y + 4, 2);

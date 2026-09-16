@@ -6,13 +6,15 @@ import TemplateSelectView from './views/TemplateSelectView';
 import WizardView from './views/WizardView';
 import ExportModal from './views/ExportModal';
 import ProfileView from './views/ProfileView';
+import ProjectView from './views/ProjectView';
+import QuoteFormView from './views/QuoteFormView';
 import { ToastContainer, ToastItem, ToastType } from './components/Toast';
 import { supabase } from './lib/supabase';
 import { fetchProfile } from './lib/auth';
 import { createReport, deleteReport, duplicateReport, fetchReports, updateReport } from './lib/reports';
 import { exportReport } from './lib/export';
 
-type View = 'login' | 'dashboard' | 'template' | 'wizard' | 'profile';
+type View = 'login' | 'dashboard' | 'template' | 'project' | 'quote' | 'wizard' | 'profile';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -23,6 +25,7 @@ export default function App() {
   const [selectedTemplate, setSelectedTemplate] = useState<ReportType | null>(null);
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
   const [exportingReportId, setExportingReportId] = useState<string | null>(null);
+  const [quotingReportId, setQuotingReportId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   // Id del borrador en curso (informe nuevo que ya se guardó al menos una vez)
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -108,7 +111,7 @@ export default function App() {
     setEditingReportId(null);
     setDraftId(null);
     draftIdRef.current = null;
-    setView('wizard');
+    setView('project');
   };
 
   const handleEditReport = (id: string) => {
@@ -272,6 +275,13 @@ export default function App() {
           onNewReport={() => setView('template')}
           onEditReport={handleEditReport}
           onExportReport={id => setExportingReportId(id)}
+          onQuoteReport={id => {
+            const project = reports.find(report => report.id === id);
+            if (!project) return;
+            setQuotingReportId(id);
+            setSelectedTemplate(project.type);
+            setView('quote');
+          }}
           onDeleteReport={handleDeleteReport}
           onDeleteReports={handleDeleteReports}
           onChangeStatus={handleChangeStatus}
@@ -285,6 +295,24 @@ export default function App() {
         <TemplateSelectView
           onSelect={handleSelectTemplate}
           onBack={() => setView('dashboard')}
+        />
+      )}
+
+      {view === 'project' && selectedTemplate && (
+        <ProjectView
+          reportType={selectedTemplate}
+          onGenerateReport={() => setView('wizard')}
+          onGenerateQuote={() => setView('quote')}
+          onBack={() => setView('template')}
+        />
+      )}
+
+      {view === 'quote' && selectedTemplate && (
+        <QuoteFormView
+          reportType={selectedTemplate}
+          projectName={quotingReportId ? reports.find(report => report.id === quotingReportId)?.projectName : undefined}
+          onBack={() => quotingReportId ? setView('dashboard') : setView('project')}
+          onSaved={() => setView('project')}
         />
       )}
 
@@ -304,6 +332,7 @@ export default function App() {
           onUpdate={u => setUser(u)}
           onBack={() => setView('dashboard')}
           showToast={showToast}
+          onAccountDeleted={handleLogout}
         />
       )}
 
@@ -347,6 +376,7 @@ function wizardDataToReport(data: WizardData): Omit<Report, 'id' | 'type' | 'sta
     client: data.client,
     clientRut: data.clientRut,
     installationType: data.installationType,
+    voltageLevel: data.voltageLevel,
     date: data.date,
     norms: data.norms,
     instruments: data.instruments,
@@ -363,6 +393,7 @@ function reportToWizardData(report: Report): Partial<WizardData> {
   return {
     projectName: report.projectName,
     installationType: report.installationType,
+    voltageLevel: report.voltageLevel ?? 'Baja tensión',
     client: report.client,
     clientRut: report.clientRut || '',
     address: report.address,

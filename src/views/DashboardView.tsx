@@ -8,6 +8,7 @@ interface Props {
   onNewReport: () => void;
   onEditReport: (id: string) => void;
   onExportReport: (id: string) => void;
+  onQuoteReport: (id: string) => void;
   onDeleteReport: (id: string) => void;
   onDeleteReports: (ids: string[]) => void;
   onChangeStatus: (id: string, status: ReportStatus) => void;
@@ -20,7 +21,7 @@ type SortKey = 'recent' | 'oldest' | 'az';
 
 export default function DashboardView({
   user, reports,
-  onNewReport, onEditReport, onExportReport,
+  onNewReport, onEditReport, onExportReport, onQuoteReport,
   onDeleteReport, onDeleteReports, onChangeStatus, onDuplicateReport,
   onProfile, onLogout,
 }: Props) {
@@ -116,20 +117,6 @@ export default function DashboardView({
               </svg>
               <span className="hidden sm:inline">Nuevo informe</span>
             </button>
-            <button
-              onClick={() => {
-                setSelectionMode(mode => !mode);
-                setSelectedReportIds([]);
-              }}
-              title="Seleccionar informes para eliminar"
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${selectionMode ? 'bg-danger text-white hover:bg-danger/90' : 'border border-danger/30 bg-white text-danger hover:bg-danger-surface'}`}
-            >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1 1h4a1 1 0 0 1 1 1v2"/>
-              </svg>
-              <span className="hidden sm:inline">{selectionMode ? 'Cancelar selección' : 'Eliminar informes'}</span>
-            </button>
-
             {/* Avatar / profile dropdown */}
             <div className="relative" ref={profileRef}>
               <button
@@ -257,15 +244,30 @@ export default function DashboardView({
             {filtered.length} informe{filtered.length !== 1 ? 's' : ''}
             {search && <span className="ml-1 text-primary">· "{search}"</span>}
           </p>
-          <select
-            value={sort}
-            onChange={e => setSort(e.target.value as SortKey)}
-            className="text-xs text-slate-500 bg-white border border-slate-200 rounded-lg px-2 py-1.5 outline-none focus:border-primary/30 cursor-pointer"
-          >
-            <option value="recent">Más reciente</option>
-            <option value="oldest">Más antiguo</option>
-            <option value="az">Nombre A–Z</option>
-          </select>
+          <div className="flex items-center gap-2">
+            <select
+              value={sort}
+              onChange={e => setSort(e.target.value as SortKey)}
+              className="text-xs text-slate-500 bg-white border border-slate-200 rounded-lg px-2 py-1.5 outline-none focus:border-primary/30 cursor-pointer"
+            >
+              <option value="recent">Más reciente</option>
+              <option value="oldest">Más antiguo</option>
+              <option value="az">Nombre A–Z</option>
+            </select>
+            <button
+              onClick={() => {
+                setSelectionMode(mode => !mode);
+                setSelectedReportIds([]);
+              }}
+              title={selectionMode ? 'Cancelar selección' : 'Eliminar informes'}
+              aria-label={selectionMode ? 'Cancelar selección' : 'Eliminar informes'}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${selectionMode ? 'border-danger bg-danger text-white' : 'border-danger/30 bg-white text-danger hover:bg-danger-surface'}`}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1 1h4a1 1 0 0 1 1 1v2"/>
+              </svg>
+            </button>
+          </div>
         </div>
 
         {selectedReportIds.length > 0 && (
@@ -328,6 +330,7 @@ export default function DashboardView({
               report={report}
               onEdit={() => onEditReport(report.id)}
               onExport={() => onExportReport(report.id)}
+              onQuote={() => onQuoteReport(report.id)}
               onChangeStatus={(status) => onChangeStatus(report.id, status)}
               onDuplicate={() => onDuplicateReport(report.id)}
               onDelete={() => setDeleteConfirmIds([report.id])}
@@ -398,6 +401,7 @@ interface CardProps {
   report: Report;
   onEdit: () => void;
   onExport: () => void;
+  onQuote: () => void;
   onChangeStatus: (s: ReportStatus) => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -419,7 +423,7 @@ const NEXT_STATUS: Partial<Record<ReportStatus, { status: ReportStatus; label: s
   finalizado: { status: 'revision',   label: 'Volver a revisión' },
 };
 
-function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onDelete, selected, onSelect, selectionMode }: CardProps) {
+function ReportCard({ report, onEdit, onExport, onQuote, onChangeStatus, onDuplicate, onDelete, selected, onSelect, selectionMode }: CardProps) {
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -511,6 +515,13 @@ function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onD
                     </button>
                   )}
                   <button
+                    onClick={() => { onQuote(); setShowMenu(false); }}
+                    className="w-full text-left px-3.5 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  >
+                    <svg className="w-4 h-4 text-accent-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h5M8 16h8"/></svg>
+                    Cotizar proyecto
+                  </button>
+                  <button
                     onClick={() => { onDuplicate(); setShowMenu(false); }}
                     className="w-full text-left px-3.5 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                   >
@@ -571,6 +582,12 @@ function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onD
                 Exportar
               </button>
             )}
+            <button
+              onClick={onQuote}
+              className="px-2.5 py-1.5 text-xs font-semibold text-accent-dark bg-accent/10 hover:bg-accent/20 rounded-lg transition-colors"
+            >
+              Cotizar
+            </button>
           </div>
         </div>
       </div>

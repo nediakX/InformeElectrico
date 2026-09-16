@@ -1,5 +1,6 @@
 export type ReportStatus = 'borrador' | 'revision' | 'finalizado' | 'exportado';
 export type ReportType = 'verificacion' | 'inicial' | 'imagenes';
+export type VoltageLevel = 'Baja tensión' | 'Media tensión' | 'Alta tensión';
 export type LicenseClass = 'A' | 'B' | 'D';
 
 export interface UserProfile {
@@ -65,6 +66,7 @@ export interface Report {
   client: string;
   clientRut: string;
   installationType: string;
+  voltageLevel?: VoltageLevel;
   date: string;
   norms: string[];
   instruments: Instrument[];
@@ -84,6 +86,7 @@ export interface WizardData {
   // Step 1
   projectName: string;
   installationType: string;
+  voltageLevel: VoltageLevel;
   client: string;
   clientRut: string;
   address: string;

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { ReportType, WizardData, Instrument, BulletItem, TestResult, PhotoItem } from '../types';
+import { ReportType, WizardData, Instrument, BulletItem, TestResult, PhotoItem, VoltageLevel } from '../types';
 import { WizardProgress, AutoSaveIndicator, BulletEditor, PhotoCard, TestResultRow } from '../components/SharedComponents';
 import { CHILE_REGIONS, COMMUNES_BY_REGION } from '../data/chileLocations';
 import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
@@ -22,7 +22,11 @@ const DEFAULT_INSTRUMENTS: Instrument[] = [
   { id: 'i6', name: 'Pinza Amperimétrica', model: 'Fluke 376', selected: false, calibrationDate: '' },
 ];
 
-const ALL_NORMS = ['RIC N°1', 'RIC N°5', 'RIC N°8', 'RIC N°10', 'RIC N°16', 'RIC N°19', 'DS 8/2019', 'NCh Elec 4/2003', 'NCh 1552', 'Código Eléctrico'];
+const ALL_NORMS = [
+  ...Array.from({ length: 19 }, (_, index) => `RIC N°${index + 1}`),
+  'DS 8/2019', 'NCh Elec 4/2003', 'NCh 1552', 'Código Eléctrico',
+];
+const VOLTAGE_LEVELS: VoltageLevel[] = ['Baja tensión', 'Media tensión', 'Alta tensión'];
 
 const OBSERVATION_SUGGESTIONS = [
   'Conductores sin protección mecánica en tramos visibles, incumpliendo RIC N°1 Art. 3.1.5',
@@ -64,6 +68,7 @@ function defaultWizardData(): WizardData {
   return {
     projectName: '',
     installationType: 'Casa habitación',
+    voltageLevel: 'Baja tensión',
     client: '',
     clientRut: '',
     address: '',
@@ -214,12 +219,12 @@ export default function WizardView({ reportType, initialData, onSaveDraft, onFin
       </header>
 
       {/* Step content */}
-      <main className="flex-1 max-w-3xl mx-auto w-full px-4 py-6">
+      <main className="flex-1 max-w-3xl mx-auto w-full px-4 py-6 pb-28">
         {getStepContent()}
       </main>
 
       {/* Bottom nav */}
-      <div className="sticky bottom-0 bg-white border-t border-slate-200 shadow-lg">
+      <div className="relative z-[1000] sticky bottom-0 bg-white border-t border-slate-200 shadow-lg">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <button
             onClick={() => { onSaveDraft(data, step); onBack(); }}
@@ -294,6 +299,11 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
               ))}
             </select>
           </FieldGroup>
+          <FieldGroup label="Nivel de tensión">
+            <select value={data.voltageLevel} onChange={e => update({ voltageLevel: e.target.value as VoltageLevel })} className={inputClass}>
+              {VOLTAGE_LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </FieldGroup>
           <FieldGroup label="Fecha de inspección">
             <input type="date" value={data.date} onChange={e => update({ date: e.target.value })} className={inputClass} />
           </FieldGroup>
@@ -349,9 +359,10 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
                 Usar mi ubicación actual
               </button>
             </div>
-            <div className="h-64 overflow-hidden rounded-xl border border-slate-200">
-              <MapContainer center={selectedPoint ?? [-33.45, -70.66]} zoom={selectedPoint ? 15 : 5} scrollWheelZoom className="h-full w-full">
+            <div className="relative z-0 h-52 overflow-hidden rounded-xl border border-slate-200">
+              <MapContainer center={selectedPoint ?? [-33.45, -70.66]} zoom={selectedPoint ? 15 : 6} minZoom={4} maxZoom={18} scrollWheelZoom className="h-full w-full">
                 <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                <MapLocationCenter region={data.region} commune={data.commune} />
                 <MapClickHandler onSelect={(lat, lng) => update({ utmX: lng.toFixed(6), utmY: lat.toFixed(6) })} />
                 <MapCenter point={selectedPoint} />
                 {selectedPoint && <CircleMarker center={selectedPoint} radius={9} pathOptions={{ color: '#0C2D4E', fillColor: '#F59E0B', fillOpacity: 1 }} />}
@@ -375,6 +386,26 @@ function MapCenter({ point }: { point: LatLngExpression | null }) {
   useEffect(() => {
     if (point) map.flyTo(point, Math.max(map.getZoom(), 15), { duration: 0.6 });
   }, [map, point]);
+  return null;
+}
+
+function MapLocationCenter({ region, commune }: { region: string; commune: string }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!commune) return;
+    const controller = new AbortController();
+    const query = encodeURIComponent(`${commune}, ${region}, Chile`);
+    fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=cl&q=${query}`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    }).then(response => response.json()).then(results => {
+      const place = results[0];
+      if (place) map.flyTo([Number(place.lat), Number(place.lon)], 12, { duration: 0.8 });
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [commune, region, map]);
+
   return null;
 }
 
@@ -469,12 +500,18 @@ function Step2Norms({ data, update }: { data: WizardData; update: (p: Partial<Wi
 
 function Step3Inspection({ data, update }: { data: WizardData; update: (p: Partial<WizardData>) => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const pastePlantImage = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const image = Array.from(event.clipboardData.items).find(item => item.type.startsWith('image/'))?.getAsFile();
+    if (!image) return;
+    event.preventDefault();
+    update({ plantPhotoUrl: URL.createObjectURL(image) });
+  };
 
   return (
     <div className="space-y-6">
       <SectionHeader icon="🔍" title="Inspección inicial" subtitle="Imagen de planta/emplazamiento y observaciones normativas" />
 
-      <Card>
+      <Card onPaste={pastePlantImage}>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">Planta o imagen de emplazamiento</p>
         {data.plantPhotoUrl ? (
           <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-video">
@@ -767,16 +804,34 @@ function Step6Tests({ data, update }: { data: WizardData; update: (p: Partial<Wi
 function Step7Photos({ data, update }: { data: WizardData; update: (p: Partial<WizardData>) => void }) {
   const [cols, setCols] = useState<1 | 2 | 4>(2);
 
-  const addPhoto = (file: File) => {
-    const url = URL.createObjectURL(file);
-    const newPhoto: PhotoItem = {
-      id: `ph-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      url,
+  const addPhotos = (files: File[]) => {
+    const newPhotos: PhotoItem[] = files.map((file, index) => ({
+      id: `ph-${Date.now()}-${index}-${Math.random().toString(36).slice(2)}`,
+      url: URL.createObjectURL(file),
       caption: '',
-      order: data.photos.length,
-    };
-    update({ photos: [...data.photos, newPhoto] });
+      order: data.photos.length + index,
+    }));
+    if (newPhotos.length) update({ photos: [...data.photos, ...newPhotos] });
   };
+
+  const addPhoto = (file: File) => {
+    addPhotos([file]);
+  };
+
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      const images = Array.from(event.clipboardData?.items ?? [])
+        .filter(item => item.type.startsWith('image/'))
+        .map(item => item.getAsFile())
+        .filter((file): file is File => Boolean(file));
+      if (!images.length) return;
+      event.preventDefault();
+      addPhotos(images);
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [data.photos]);
 
   const updateCaption = (id: string, caption: string) => {
     update({ photos: data.photos.map(p => p.id === id ? { ...p, caption } : p) });
@@ -788,7 +843,7 @@ function Step7Photos({ data, update }: { data: WizardData; update: (p: Partial<W
 
   return (
     <div className="space-y-5">
-      <SectionHeader icon="📷" title="Informe fotográfico" subtitle="Grilla de fotos con rótulos en mayúsculas — el corazón del informe" />
+      <SectionHeader icon="📷" title="Informe fotográfico" subtitle="Grilla de fotos con rótulos en mayúsculas" />
 
       {/* Controls */}
       <div className="flex items-center justify-between">
@@ -1057,8 +1112,8 @@ function SectionHeader({ icon, title, subtitle }: { icon: string; title: string;
   );
 }
 
-function Card({ children }: { children: React.ReactNode }) {
-  return <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">{children}</div>;
+function Card({ children, onPaste }: { children: React.ReactNode; onPaste?: React.ClipboardEventHandler<HTMLDivElement> }) {
+  return <div onPaste={onPaste} tabIndex={onPaste ? 0 : undefined} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">{children}</div>;
 }
 
 function FieldGroup({ label, children }: { label: string; children: React.ReactNode }) {
@@ -1080,6 +1135,13 @@ function UploadZone({ url, onUpload, onClear, inputRef, label, hint }: {
   label: string;
   hint: string;
 }) {
+  const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const image = Array.from(event.clipboardData.items).find(item => item.type.startsWith('image/'))?.getAsFile();
+    if (!image) return;
+    event.preventDefault();
+    onUpload(URL.createObjectURL(image));
+  };
+
   if (url) {
     return (
       <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-video">
@@ -1093,7 +1155,9 @@ function UploadZone({ url, onUpload, onClear, inputRef, label, hint }: {
     );
   }
   return (
-    <div
+      <div
+        tabIndex={0}
+        onPaste={handlePaste}
       onClick={() => inputRef.current?.click()}
       className="aspect-video border-2 border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center gap-3 cursor-pointer hover:border-primary/50 hover:bg-primary-surface/20 transition-all"
     >

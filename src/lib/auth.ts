@@ -214,3 +214,11 @@ export async function deleteInstrument(id: string) {
   const { error } = await supabase.from('instruments').delete().eq('id', id);
   if (error) throw error;
 }
+
+export async function deleteAccount(email: string, password: string): Promise<void> {
+  const { error: verifyError } = await supabase.auth.signInWithPassword({ email, password });
+  if (verifyError) throw new Error('La contraseña no es correcta.');
+
+  const { error } = await supabase.rpc('delete_user');
+  if (error) throw new Error('La eliminación segura de la cuenta no está configurada en Supabase.');
+}
