@@ -1,5 +1,6 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { UserProfile, Instrument, LicenseClass } from '../types';
+import { CompanyData, fetchInstruments, fetchProfile, saveProfile } from '../lib/auth';
 
 interface Props {
   user: UserProfile;
@@ -7,15 +8,6 @@ interface Props {
   onBack: () => void;
   showToast: (msg: string, type?: 'success' | 'info' | 'error') => void;
 }
-
-const DEFAULT_INSTRUMENTS: Instrument[] = [
-  { id: 'i1', name: 'Multímetro', model: 'Fluke 87V', selected: true, calibrationDate: '2024-08-15' },
-  { id: 'i2', name: 'Med. Resistencia Aislación', model: 'Fluke 1507', selected: true, calibrationDate: '2024-08-15' },
-  { id: 'i3', name: 'Telurímetro', model: 'Fluke 1625-2', selected: true, calibrationDate: '2024-08-15' },
-  { id: 'i4', name: 'Luxómetro', model: 'Minipa MLM-1020', selected: false, calibrationDate: '' },
-  { id: 'i5', name: 'Certificador Metrel', model: 'Metrel MI 3102H', selected: false, calibrationDate: '' },
-  { id: 'i6', name: 'Pinza Amperimétrica', model: 'Fluke 376', selected: false, calibrationDate: '' },
-];
 
 const LICENSE_CLASSES: LicenseClass[] = ['A', 'B', 'D'];
 
@@ -30,21 +22,42 @@ type ProfileTab = 'personal' | 'empresa' | 'instrumentos' | 'seguridad';
 export default function ProfileView({ user, onUpdate, onBack, showToast }: Props) {
   const [tab, setTab] = useState<ProfileTab>('personal');
   const [form, setForm] = useState({ ...user });
-  const [company, setCompany] = useState({ name: 'Electrotécnica Sur Ltda.', rut: '76.543.210-K', address: 'Av. Providencia 1650, Of. 301, Santiago', website: 'www.electrotecnica.cl' });
-  const [instruments, setInstruments] = useState<Instrument[]>(DEFAULT_INSTRUMENTS);
+  const [company, setCompany] = useState<CompanyData>({ name: '', rut: '', address: '', website: '', logoUrl: '', signatureUrl: '' });
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [logoUrl, setLogoUrl] = useState('');
   const [firmUrl, setFirmUrl] = useState('');
   const logoRef = useRef<HTMLInputElement>(null);
   const firmRef = useRef<HTMLInputElement>(null);
   const [dirty, setDirty] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetchProfile(user.id, user.email), fetchInstruments()]).then(([profile, loadedInstruments]) => {
+      if (!active) return;
+      setCompany(profile.company);
+      setLogoUrl(profile.company.logoUrl);
+      setFirmUrl(profile.company.signatureUrl);
+      setInstruments(loadedInstruments);
+    }).catch(error => {
+      if (active) showToast(`No se pudieron cargar los datos del perfil: ${(error as Error).message}`, 'error');
+    });
+    return () => { active = false; };
+  }, [user.id, user.email, showToast]);
+
   const patch = (p: Partial<typeof form>) => { setForm(f => ({ ...f, ...p })); setDirty(true); };
   const patchCompany = (p: Partial<typeof company>) => { setCompany(c => ({ ...c, ...p })); setDirty(true); };
 
-  const handleSave = () => {
-    onUpdate({ ...user, ...form });
-    setDirty(false);
-    showToast('Perfil actualizado correctamente', 'success');
+  const handleSave = async () => {
+    try {
+      const nextUser = { ...user, ...form };
+      const nextCompany = { ...company, logoUrl, signatureUrl: firmUrl };
+      await saveProfile(user.id, nextUser, nextCompany);
+      onUpdate(nextUser);
+      setDirty(false);
+      showToast('Perfil actualizado correctamente', 'success');
+    } catch (error) {
+      showToast(`No se pudo guardar el perfil: ${(error as Error).message}`, 'error');
+    }
   };
 
   const toggleInstrument = (id: string) => {
@@ -341,28 +354,18 @@ export default function ProfileView({ user, onUpdate, onBack, showToast }: Props
             </Section>
 
             <Section title="Sesiones activas" subtitle="Dispositivos donde tienes sesión iniciada">
-              {[
-                { device: 'Chrome — macOS', location: 'Santiago, Chile', time: 'Activo ahora', current: true },
-                { device: 'Safari — iPhone 15', location: 'Santiago, Chile', time: 'Hace 2 horas', current: false },
-              ].map((s, i) => (
-                <div key={i} className="flex items-center justify-between py-3 border-b border-slate-100 last:border-0">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${s.current ? 'bg-success-surface' : 'bg-slate-100'}`}>
-                      <svg className={`w-4 h-4 ${s.current ? 'text-success' : 'text-slate-400'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-                      </svg>
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-slate-700">{s.device}</p>
-                      <p className="text-xs text-slate-400">{s.location} · {s.time}</p>
-                    </div>
-                  </div>
-                  {!s.current && (
-                    <button className="text-xs text-danger hover:text-danger font-medium">Cerrar</button>
-                  )}
-                  {s.current && <span className="text-xs text-success font-semibold">Este dispositivo</span>}
+              <div className="flex items-center gap-3 py-3">
+                <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-success-surface">
+                  <svg className="w-4 h-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+                  </svg>
                 </div>
-              ))}
+                <div>
+                  <p className="text-sm font-medium text-slate-700">Sesión actual</p>
+                  <p className="text-xs text-slate-400">Este dispositivo</p>
+                </div>
+                <span className="ml-auto text-xs text-success font-semibold">Activa</span>
+              </div>
             </Section>
 
             <Section title="Zona de peligro" subtitle="">

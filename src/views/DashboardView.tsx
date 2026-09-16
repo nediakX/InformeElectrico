@@ -9,6 +9,7 @@ interface Props {
   onEditReport: (id: string) => void;
   onExportReport: (id: string) => void;
   onDeleteReport: (id: string) => void;
+  onDeleteReports: (ids: string[]) => void;
   onChangeStatus: (id: string, status: ReportStatus) => void;
   onDuplicateReport: (id: string) => void;
   onProfile: () => void;
@@ -20,7 +21,7 @@ type SortKey = 'recent' | 'oldest' | 'az';
 export default function DashboardView({
   user, reports,
   onNewReport, onEditReport, onExportReport,
-  onDeleteReport, onChangeStatus, onDuplicateReport,
+  onDeleteReport, onDeleteReports, onChangeStatus, onDuplicateReport,
   onProfile, onLogout,
 }: Props) {
   const [statusFilter, setStatusFilter] = useState<ReportStatus | 'todos'>('todos');
@@ -28,7 +29,9 @@ export default function DashboardView({
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('recent');
   const [showProfile, setShowProfile] = useState(false);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[]>([]);
+  const [selectedReportIds, setSelectedReportIds] = useState<string[]>([]);
+  const [selectionMode, setSelectionMode] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
   // Close profile dropdown on outside click
@@ -112,6 +115,19 @@ export default function DashboardView({
                 <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
               </svg>
               <span className="hidden sm:inline">Nuevo informe</span>
+            </button>
+            <button
+              onClick={() => {
+                setSelectionMode(mode => !mode);
+                setSelectedReportIds([]);
+              }}
+              title="Seleccionar informes para eliminar"
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${selectionMode ? 'bg-danger text-white hover:bg-danger/90' : 'border border-danger/30 bg-white text-danger hover:bg-danger-surface'}`}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1 1h4a1 1 0 0 1 1 1v2"/>
+              </svg>
+              <span className="hidden sm:inline">{selectionMode ? 'Cancelar selección' : 'Eliminar informes'}</span>
             </button>
 
             {/* Avatar / profile dropdown */}
@@ -252,6 +268,31 @@ export default function DashboardView({
           </select>
         </div>
 
+        {selectedReportIds.length > 0 && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger-surface px-4 py-3">
+            <p className="text-sm font-medium text-danger">
+              {selectedReportIds.length} informe{selectedReportIds.length === 1 ? '' : 's'} seleccionado{selectedReportIds.length === 1 ? '' : 's'}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setSelectedReportIds([])}
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-white"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => setDeleteConfirmIds(selectedReportIds)}
+                className="flex items-center gap-1.5 rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-white hover:bg-danger/90"
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1 1h4a1 1 0 0 1 1 1v2"/>
+                </svg>
+                Eliminar seleccionados
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Empty state */}
         {filtered.length === 0 && (
           <div className="text-center py-16">
@@ -289,7 +330,10 @@ export default function DashboardView({
               onExport={() => onExportReport(report.id)}
               onChangeStatus={(status) => onChangeStatus(report.id, status)}
               onDuplicate={() => onDuplicateReport(report.id)}
-              onDelete={() => setDeleteConfirmId(report.id)}
+              onDelete={() => setDeleteConfirmIds([report.id])}
+              selectionMode={selectionMode}
+              selected={selectedReportIds.includes(report.id)}
+              onSelect={() => setSelectedReportIds(ids => ids.includes(report.id) ? ids.filter(id => id !== report.id) : [...ids, report.id])}
             />
           ))}
         </div>
@@ -306,7 +350,7 @@ export default function DashboardView({
       </button>
 
       {/* Delete confirmation modal */}
-      {deleteConfirmId && (
+      {deleteConfirmIds.length > 0 && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setDeleteConfirmId(null)} />
           <div className="relative bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full">
@@ -315,20 +359,27 @@ export default function DashboardView({
                 <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
               </svg>
             </div>
-            <h3 className="text-base font-bold text-slate-900 text-center mb-1">¿Eliminar informe?</h3>
+            <h3 className="text-base font-bold text-slate-900 text-center mb-1">¿Eliminar {deleteConfirmIds.length === 1 ? 'informe' : 'informes'}?</h3>
             <p className="text-sm text-slate-500 text-center mb-5">
-              {reports.find(r => r.id === deleteConfirmId)?.projectName}<br />
+              {deleteConfirmIds.length === 1
+                ? reports.find(r => r.id === deleteConfirmIds[0])?.projectName
+                : `Se eliminarán ${deleteConfirmIds.length} informes seleccionados.`}<br />
               Esta acción no se puede deshacer.
             </p>
             <div className="flex gap-2">
               <button
-                onClick={() => setDeleteConfirmId(null)}
+                onClick={() => setDeleteConfirmIds([])}
                 className="flex-1 py-2.5 border border-slate-200 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
               >
                 Cancelar
               </button>
               <button
-                onClick={() => { onDeleteReport(deleteConfirmId); setDeleteConfirmId(null); }}
+                onClick={() => {
+                  if (deleteConfirmIds.length === 1) onDeleteReport(deleteConfirmIds[0]);
+                  else onDeleteReports(deleteConfirmIds);
+                  setSelectedReportIds(ids => ids.filter(id => !deleteConfirmIds.includes(id)));
+                  setDeleteConfirmIds([]);
+                }}
                 className="flex-1 py-2.5 bg-danger text-white rounded-xl text-sm font-semibold hover:bg-danger/90 transition-colors"
               >
                 Eliminar
@@ -350,6 +401,9 @@ interface CardProps {
   onChangeStatus: (s: ReportStatus) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  selected: boolean;
+  onSelect: () => void;
+  selectionMode: boolean;
 }
 
 const borderAccent: Record<ReportStatus, string> = {
@@ -365,7 +419,7 @@ const NEXT_STATUS: Partial<Record<ReportStatus, { status: ReportStatus; label: s
   finalizado: { status: 'revision',   label: 'Volver a revisión' },
 };
 
-function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onDelete }: CardProps) {
+function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onDelete, selected, onSelect, selectionMode }: CardProps) {
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -380,10 +434,10 @@ function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onD
   const nextStatus = NEXT_STATUS[report.status];
 
   return (
-    <div className={`bg-white rounded-xl border border-slate-200 border-l-4 ${borderAccent[report.status]} shadow-sm hover:shadow-md transition-all overflow-hidden`}>
+    <div className={`relative bg-white rounded-xl border border-slate-200 border-l-4 ${borderAccent[report.status]} shadow-sm hover:shadow-md transition-all overflow-visible`}>
       {/* Cover photo */}
       {report.coverPhotoUrl && (
-        <div className="h-36 bg-slate-200 overflow-hidden">
+        <div className="h-36 rounded-t-xl bg-slate-200 overflow-hidden">
           <img src={report.coverPhotoUrl} alt="" className="w-full h-full object-cover" />
         </div>
       )}
@@ -391,9 +445,20 @@ function ReportCard({ report, onEdit, onExport, onChangeStatus, onDuplicate, onD
       <div className="p-4">
         {/* Header row */}
         <div className="flex items-start justify-between gap-2 mb-3">
-          <div className="flex flex-col gap-1.5">
-            <StatusBadge status={report.status} />
-            <TypeBadge type={report.type} />
+          <div className="flex items-start gap-2">
+            {selectionMode && (
+              <button
+                onClick={onSelect}
+                aria-label={`${selected ? 'Deseleccionar' : 'Seleccionar'} informe ${report.projectName}`}
+                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition-colors ${selected ? 'border-primary bg-primary text-white' : 'border-slate-300 bg-white hover:border-primary/50'}`}
+              >
+                {selected && <span className="text-xs leading-none">✓</span>}
+              </button>
+            )}
+            <div className="flex flex-col gap-1.5">
+              <StatusBadge status={report.status} />
+              <TypeBadge type={report.type} />
+            </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {report.exportHistory.length > 0 && (

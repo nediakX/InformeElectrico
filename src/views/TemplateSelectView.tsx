@@ -114,7 +114,7 @@ export default function TemplateSelectView({ onSelect, onBack }: Props) {
         </div>
       </div>
 
-      <div className="max-w-4xl mx-auto px-4 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-8">
         <div className="mb-8">
           <h1 className="text-2xl font-bold text-slate-900 mb-2">¿Qué tipo de informe necesitas?</h1>
           <p className="text-slate-500 text-sm">
@@ -122,15 +122,15 @@ export default function TemplateSelectView({ onSelect, onBack }: Props) {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-3">
+        <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-3">
           {templates.map(t => (
             <button
               key={t.type}
               onClick={() => onSelect(t.type)}
-              className="group self-start overflow-hidden rounded-2xl border border-slate-200 bg-white text-left transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="group flex h-full min-h-[430px] flex-col self-stretch overflow-hidden rounded-2xl border border-slate-200 bg-white text-left transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
             >
               {/* Stable artwork area: each template has its own visual language. */}
-              <div className={`relative flex aspect-[5/2] min-h-36 w-full items-start justify-between overflow-hidden bg-gradient-to-br ${t.color} p-6`}>
+              <div className={`relative flex h-36 min-h-36 w-full shrink-0 items-start justify-between overflow-hidden bg-gradient-to-br ${t.color} p-6`}>
                 <div className="relative z-10 text-white opacity-90">{t.icon}</div>
                 <div className="relative z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/10">
                   <svg className="w-5 h-5 text-white/70 group-hover:text-white group-hover:translate-x-0.5 transition-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -140,15 +140,15 @@ export default function TemplateSelectView({ onSelect, onBack }: Props) {
                 <TemplateArtwork type={t.type} />
               </div>
 
-              <div className="p-5">
+              <div className="flex flex-1 flex-col p-5">
                 <div className="mb-1">
                   <p className="font-bold text-slate-900">{t.title}</p>
                   <p className="text-xs font-semibold text-primary uppercase tracking-wide">{t.subtitle}</p>
                 </div>
-                <p className="text-xs text-slate-500 leading-relaxed mt-2 mb-4">{t.description}</p>
+                <p className="mt-2 mb-4 min-h-[78px] text-xs leading-relaxed text-slate-500">{t.description}</p>
 
                 {/* Step count */}
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="mt-auto flex min-h-[92px] items-start gap-1.5 flex-wrap">
                   <span className="text-xs text-slate-400">{t.steps.length} pasos:</span>
                   {t.steps.map((s, i) => (
                     <span key={i} className="text-xs bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">

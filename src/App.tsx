@@ -28,6 +28,7 @@ export default function App() {
   const [draftId, setDraftId] = useState<string | null>(null);
   const draftIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
+  const profileNoticeUserRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string, type: ToastType = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -63,9 +64,15 @@ export default function App() {
         return;
       }
       try {
-        const { user: profile } = await fetchProfile(userId, email);
+        const profileData = await fetchProfile(userId, email);
+        const { user: profile } = profileData;
         if (!active) return;
         setUser(profile);
+        const profileNeedsUpdate = !profile.name.trim() || !profile.rut.trim() || !profile.company.trim() || !profileData.company.rut.trim();
+        if (profileNeedsUpdate && profileNoticeUserRef.current !== userId) {
+          profileNoticeUserRef.current = userId;
+          showToast('Completa o actualiza tus datos personales y de empresa desde Mi perfil.', 'warning');
+        }
         setView(v => (v === 'login' ? 'dashboard' : v));
         await loadReports();
       } catch (e) {
@@ -185,6 +192,18 @@ export default function App() {
     }
   };
 
+  const handleDeleteReports = async (ids: string[]) => {
+    const previousReports = reports;
+    setReports(current => current.filter(report => !ids.includes(report.id)));
+    try {
+      await Promise.all(ids.map(id => deleteReport(id)));
+      showToast(`${ids.length} informes eliminados`, 'info');
+    } catch (e) {
+      setReports(previousReports);
+      showToast(`No se pudieron eliminar todos los informes: ${(e as Error).message}`, 'error');
+    }
+  };
+
   const handleChangeStatus = async (id: string, status: ReportStatus) => {
     const labels: Record<ReportStatus, string> = {
       borrador: 'borrador', revision: 'en revisión', finalizado: 'finalizado', exportado: 'exportado',
@@ -251,6 +270,7 @@ export default function App() {
           onEditReport={handleEditReport}
           onExportReport={id => setExportingReportId(id)}
           onDeleteReport={handleDeleteReport}
+          onDeleteReports={handleDeleteReports}
           onChangeStatus={handleChangeStatus}
           onDuplicateReport={handleDuplicateReport}
           onProfile={() => setView('profile')}
