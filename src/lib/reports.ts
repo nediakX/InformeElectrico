@@ -7,6 +7,8 @@ interface ReportRow {
   type: ReportType;
   status: ReportStatus;
   project_name: string;
+  objective: string | null;
+  scope: string | null;
   address: string;
   commune: string;
   city: string;
@@ -41,6 +43,8 @@ export function rowToReport(row: ReportRow): Report {
     type: row.type,
     status: row.status,
     projectName: row.project_name ?? '',
+    objective: row.objective ?? undefined,
+    scope: row.scope ?? undefined,
     address: row.address ?? '',
     commune: row.commune ?? '',
     region: row.region ?? '',
@@ -58,6 +62,9 @@ export function rowToReport(row: ReportRow): Report {
     worksTodo: row.works_todo ?? [],
     tests: row.tests ?? [],
     photos,
+    plantPhotoUrl: row.plant_photo_url ?? undefined,
+    schemaUrl: row.schema_url ?? undefined,
+    calcUrl: row.calc_url ?? undefined,
     coverPhotoUrl: row.cover_photo_url && !row.cover_photo_url.includes('picsum.photos') ? row.cover_photo_url : undefined,
     lastSaved: row.updated_at,
     exportHistory: row.export_history ?? [],
@@ -71,6 +78,8 @@ function reportToRow(r: Partial<Report>): Record<string, unknown> {
   if (r.type !== undefined) row.type = r.type;
   if (r.status !== undefined) row.status = r.status;
   if (r.projectName !== undefined) row.project_name = r.projectName;
+  if (r.objective !== undefined) row.objective = r.objective || null;
+  if (r.scope !== undefined) row.scope = r.scope || null;
   if (r.address !== undefined) row.address = r.address;
   if (r.commune !== undefined) row.commune = r.commune;
   if (r.region !== undefined) row.region = r.region;
@@ -88,6 +97,9 @@ function reportToRow(r: Partial<Report>): Record<string, unknown> {
   if (r.worksTodo !== undefined) row.works_todo = r.worksTodo;
   if (r.tests !== undefined) row.tests = r.tests;
   if (r.photos !== undefined) row.photos = r.photos;
+  if (r.plantPhotoUrl !== undefined) row.plant_photo_url = r.plantPhotoUrl || null;
+  if (r.schemaUrl !== undefined) row.schema_url = r.schemaUrl || null;
+  if (r.calcUrl !== undefined) row.calc_url = r.calcUrl || null;
   if (r.coverPhotoUrl !== undefined) row.cover_photo_url = r.coverPhotoUrl || null;
   if (r.exportHistory !== undefined) row.export_history = r.exportHistory;
   if (r.wizardStep !== undefined) row.wizard_step = r.wizardStep;

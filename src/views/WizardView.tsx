@@ -8,6 +8,7 @@ import type { LatLngExpression } from 'leaflet';
 interface Props {
   reportType: ReportType;
   initialData?: Partial<WizardData>;
+  offlineDraftKey?: string;
   onSaveDraft: (data: WizardData, step: number) => void;
   onFinish: (data: WizardData) => void;
   onBack: () => void;
@@ -26,19 +27,26 @@ const ALL_NORMS = [
   ...Array.from({ length: 19 }, (_, index) => `RIC N°${index + 1}`),
   'DS 8/2019', 'NCh Elec 4/2003', 'NCh 1552', 'Código Eléctrico',
 ];
+const RIC_NORMS = ALL_NORMS.filter(norm => norm.startsWith('RIC'));
+const COMPLEMENTARY_NORMS = ALL_NORMS.filter(norm => !norm.startsWith('RIC'));
+const RECOMMENDED_NORMS = ['RIC N°1', 'DS 8/2019'];
 const VOLTAGE_LEVELS: VoltageLevel[] = ['Baja tensión', 'Media tensión', 'Alta tensión'];
 
 const OBSERVATION_SUGGESTIONS = [
-  'Conductores sin protección mecánica en tramos visibles, incumpliendo RIC N°1 Art. 3.1.5',
-  'Tablero eléctrico sin tapa o con tapa en mal estado, incumpliendo RIC N°1 Art. 4.2.1',
-  'Circuitos sin identificación según normativa RIC N°1 Art. 4.2.8',
-  'Sistema de puesta a tierra inexistente o deficiente, incumpliendo RIC N°1 Art. 3.2.10',
-  'Interruptor diferencial ausente o fuera de servicio, incumpliendo DS 8/2019 Art. 18',
-  'Empalme aéreo en mal estado, sin fijación adecuada, incumpliendo RIC N°5 Art. 2.3',
-  'Conductores con aislación dañada expuestos a contacto directo',
-  'Tablero sin espacio libre mínimo de 1 m frente, incumpliendo RIC N°1 Art. 4.2.2',
-  'Iluminación de emergencia ausente en vías de evacuación, incumpliendo RIC N°19',
-  'Tomacorrientes sin puesta a tierra en locales húmedos, incumpliendo RIC N°1 Art. 3.4.2',
+  'Conductores expuestos o sin protección mecánica en tramos visibles.',
+  'Aislación de conductores dañada, reseca o con cobre expuesto.',
+  'Tablero eléctrico sin tapa, con partes energizadas accesibles o en mal estado.',
+  'Circuitos del tablero sin identificación o con rotulación ilegible.',
+  'Protecciones termomagnéticas sobredimensionadas para la sección del conductor.',
+  'Conexiones sueltas, recalentadas o con signos de carbonización en el tablero.',
+  'Empalmes realizados fuera de cajas de conexión o sin aislación adecuada.',
+  'Sistema de puesta a tierra inexistente, interrumpido o con conexión deficiente.',
+  'Interruptor diferencial ausente, mal conectado o sin disparo al realizar la prueba.',
+  'Tomacorrientes sin conductor de protección o con polaridad invertida.',
+  'Canalizaciones quebradas, deformadas o sin fijación suficiente.',
+  'Instalación eléctrica expuesta a humedad sin envolvente o protección adecuada.',
+  'Iluminación de emergencia ausente o fuera de servicio en vías de evacuación.',
+  'Tablero instalado en un lugar de difícil acceso o sin espacio de trabajo suficiente.',
 ];
 
 const WORKS_SUGGESTIONS = [
@@ -67,6 +75,8 @@ let photoIdCounter = 100;
 function defaultWizardData(): WizardData {
   return {
     projectName: '',
+    objective: '',
+    scope: '',
     installationType: 'Casa habitación',
     voltageLevel: 'Baja tensión',
     client: '',
@@ -103,14 +113,57 @@ const STEP_TITLES: Record<ReportType, string[]> = {
   imagenes: ['Datos generales', 'Informe fotográfico', 'Revisión final'],
 };
 
-export default function WizardView({ reportType, initialData, onSaveDraft, onFinish, onBack }: Props) {
-  const [step, setStep] = useState(1);
-  const [data, setData] = useState<WizardData>(() => ({ ...defaultWizardData(), ...initialData }));
+const DEFAULT_OBJECTIVES: Record<ReportType, string> = {
+  verificacion: 'Verificar el estado de la instalación eléctrica, documentar los hallazgos y registrar los ensayos realizados.',
+  inicial: 'Documentar el levantamiento inicial de la instalación eléctrica y definir las acciones necesarias.',
+  imagenes: 'Registrar mediante fotografías el estado y las condiciones visibles de la instalación eléctrica.',
+};
+
+const DEFAULT_SCOPES: Record<ReportType, string> = {
+  verificacion: 'Comprende la inspección visual, revisión de tableros y circuitos accesibles, registro fotográfico y pruebas indicadas en este informe. Se excluyen elementos que no pudieron ser inspeccionados.',
+  inicial: 'Comprende el levantamiento de los antecedentes generales, normativa aplicable, observaciones visibles, trabajos pendientes y registro fotográfico de la instalación.',
+  imagenes: 'Comprende únicamente el registro fotográfico y la descripción de los elementos visibles incluidos en este informe.',
+};
+
+export default function WizardView({ reportType, initialData, offlineDraftKey, onSaveDraft, onFinish, onBack }: Props) {
+  const storageKey = offlineDraftKey ? `infoelec-wizard-${offlineDraftKey}` : null;
+  const [step, setStep] = useState<number>(() => {
+    if (!storageKey) return 1;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      return typeof saved.step === 'number' && saved.step >= 1 ? saved.step : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [data, setData] = useState<WizardData>(() => {
+    let localDraft: Partial<WizardData> = {};
+    if (storageKey) {
+      try {
+        localDraft = JSON.parse(localStorage.getItem(storageKey) || '{}')?.data ?? {};
+      } catch {
+        localDraft = {};
+      }
+    }
+    const base = { ...defaultWizardData(), ...localDraft, ...initialData };
+    return {
+      ...base,
+      objective: base.objective || DEFAULT_OBJECTIVES[reportType],
+      scope: base.scope || DEFAULT_SCOPES[reportType],
+    };
+  });
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationMessage, setLocationMessage] = useState('');
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const savedAtRef = useRef<number>(Date.now());
   const [elapsedLabel, setElapsedLabel] = useState('hace un momento');
   const totalSteps = TOTAL_STEPS_BY_TYPE[reportType];
   const stepTitles = STEP_TITLES[reportType];
+
+  useEffect(() => {
+    if (!storageKey) return;
+    localStorage.setItem(storageKey, JSON.stringify({ data, step, savedAt: Date.now() }));
+  }, [data, step, storageKey]);
 
   // Real elapsed-time auto-save
   useEffect(() => {
@@ -128,7 +181,10 @@ export default function WizardView({ reportType, initialData, onSaveDraft, onFin
       else setElapsedLabel(`hace ${Math.floor(secs / 60)} min`);
     }, 5000);
 
-    const handleOnline = () => setIsOffline(false);
+    const handleOnline = () => {
+      setIsOffline(false);
+      onSaveDraft(data, step);
+    };
     const handleOffline = () => setIsOffline(true);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -159,12 +215,12 @@ export default function WizardView({ reportType, initialData, onSaveDraft, onFin
   // Map wizard step number to logical section (for imagenes template step mapping)
   const getStepContent = () => {
     if (reportType === 'imagenes') {
-      if (step === 1) return <Step1General data={data} update={update} />;
+      if (step === 1) return <Step1General data={data} update={update} offline={isOffline} />;
       if (step === 2) return <Step7Photos data={data} update={update} />;
       if (step === 3) return <Step8Review data={data} reportType={reportType} onGoToStep={setStep} />;
     }
     if (reportType === 'inicial') {
-      if (step === 1) return <Step1General data={data} update={update} />;
+      if (step === 1) return <Step1General data={data} update={update} offline={isOffline} />;
       if (step === 2) return <Step2Norms data={data} update={update} />;
       if (step === 3) return <Step3Inspection data={data} update={update} />;
       if (step === 4) return <Step4Works data={data} update={update} initialTab="pending" />;
@@ -173,7 +229,7 @@ export default function WizardView({ reportType, initialData, onSaveDraft, onFin
       if (step === 7) return <Step8Review data={data} reportType={reportType} onGoToStep={setStep} />;
     }
     // verificacion (default)
-    if (step === 1) return <Step1General data={data} update={update} />;
+    if (step === 1) return <Step1General data={data} update={update} offline={isOffline} />;
     if (step === 2) return <Step2Norms data={data} update={update} />;
     if (step === 3) return <Step3Inspection data={data} update={update} />;
     if (step === 4) return <Step4Works data={data} update={update} initialTab="realized" />;
@@ -270,14 +326,32 @@ export default function WizardView({ reportType, initialData, onSaveDraft, onFin
 
 // ─── Step 1: Datos Generales ─────────────────────────────────────────────────
 
-function Step1General({ data, update }: { data: WizardData; update: (p: Partial<WizardData>) => void }) {
+function Step1General({ data, update, offline }: { data: WizardData; update: (p: Partial<WizardData>) => void; offline: boolean }) {
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationMessage, setLocationMessage] = useState('');
   const selectedPoint = data.utmX && data.utmY ? [Number(data.utmY), Number(data.utmX)] as LatLngExpression : null;
 
   const useGPS = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(pos => {
-      update({ utmX: pos.coords.longitude.toFixed(6), utmY: pos.coords.latitude.toFixed(6) });
-    });
+    if (!navigator.geolocation) {
+      setLocationMessage('Este dispositivo no permite obtener la ubicación.');
+      return;
+    }
+    setLocationLoading(true);
+    setLocationMessage('Buscando tu ubicación...');
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        update({ utmX: pos.coords.longitude.toFixed(6), utmY: pos.coords.latitude.toFixed(6) });
+        setLocationLoading(false);
+        setLocationMessage('Ubicación guardada. El mapa se actualizó.');
+      },
+      error => {
+        setLocationLoading(false);
+        setLocationMessage(error.code === error.PERMISSION_DENIED
+          ? 'Permiso de ubicación denegado. Puedes seleccionar el punto en el mapa.'
+          : 'No se pudo obtener la ubicación. Puedes seleccionar el punto en el mapa.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
   };
 
   return (
@@ -290,6 +364,25 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
             placeholder="Ej: Edificio de Oficinas Apatitas — Verificación Eléctrica"
             className={inputClass} />
         </FieldGroup>
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <FieldGroup label="Objetivo del informe">
+            <textarea
+              value={data.objective}
+              onChange={e => update({ objective: e.target.value })}
+              placeholder="Ej: Verificar el estado de la instalación eléctrica y documentar los ensayos realizados."
+              className={`${inputClass} min-h-28 resize-y`}
+            />
+          </FieldGroup>
+          <FieldGroup label="Alcance del informe">
+            <textarea
+              value={data.scope}
+              onChange={e => update({ scope: e.target.value })}
+              placeholder="Ej: Comprende tablero general, tableros de distribución y circuitos inspeccionados. Excluye canalizaciones no accesibles."
+              className={`${inputClass} min-h-28 resize-y`}
+            />
+          </FieldGroup>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
           <FieldGroup label="Tipo de instalación">
@@ -351,12 +444,13 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
               <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Ubicación en el mapa</label>
               <button
                 onClick={useGPS}
+                disabled={locationLoading}
                 className="flex items-center gap-1 text-xs text-primary hover:text-primary-light font-semibold"
               >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg className={`w-3.5 h-3.5 ${locationLoading ? 'animate-spin' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
                 </svg>
-                Usar mi ubicación actual
+                {locationLoading ? 'Buscando ubicación...' : 'Usar mi ubicación actual'}
               </button>
             </div>
             <div className="relative z-0 h-52 overflow-hidden rounded-xl border border-slate-200">
@@ -369,6 +463,8 @@ function Step1General({ data, update }: { data: WizardData; update: (p: Partial<
               </MapContainer>
             </div>
             <p className="mt-1 text-xs text-slate-400">Haz clic en el mapa para seleccionar el punto. Coordenadas guardadas en WGS84.</p>
+            {locationMessage && <p className="mt-1 text-xs text-primary">{locationMessage}</p>}
+            {offline && <p className="mt-1 text-xs text-warning">Sin conexión: las coordenadas y el avance se guardan en este dispositivo.</p>}
           </div>
         </div>
       </Card>
@@ -415,6 +511,15 @@ function Step2Norms({ data, update }: { data: WizardData; update: (p: Partial<Wi
   const toggleNorm = (norm: string) => {
     update({ norms: data.norms.includes(norm) ? data.norms.filter(n => n !== norm) : [...data.norms, norm] });
   };
+  const allRicSelected = RIC_NORMS.every(norm => data.norms.includes(norm));
+  const toggleAllRic = () => {
+    update({
+      norms: allRicSelected
+        ? data.norms.filter(norm => !RIC_NORMS.includes(norm))
+        : Array.from(new Set([...data.norms, ...RIC_NORMS])),
+    });
+  };
+  const selectedInstrumentCount = data.instruments.filter(instrument => instrument.selected).length;
   const toggleInstrument = (id: string) => {
     update({ instruments: data.instruments.map(i => i.id === id ? { ...i, selected: !i.selected } : i) });
   };
@@ -427,37 +532,63 @@ function Step2Norms({ data, update }: { data: WizardData; update: (p: Partial<Wi
       <SectionHeader icon="📐" title="Normas e instrumentos" subtitle="Normativa aplicable y equipos de medición utilizados" />
 
       <Card>
-        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">Normativa aplicable</p>
-        <div className="flex flex-wrap gap-2">
-          {ALL_NORMS.map(norm => (
+        <div className="mb-4 flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Normativa aplicable</p>
+            <p className="mt-1 text-xs text-slate-400">Selecciona solo las normas utilizadas para este informe.</p>
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
             <button
-              key={norm}
-              onClick={() => toggleNorm(norm)}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
-                data.norms.includes(norm)
-                  ? 'bg-primary text-white border-primary shadow-sm'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-primary/40 hover:text-primary'
-              }`}
+              type="button"
+              onClick={toggleAllRic}
+              className="rounded-lg border border-primary/20 bg-primary-surface px-2.5 py-1.5 text-xs font-semibold text-primary hover:border-primary/40"
             >
-              {norm}
+              {allRicSelected ? 'Quitar RIC 1-19' : 'Seleccionar RIC 1-19'}
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => update({ norms: Array.from(new Set([...data.norms, ...RECOMMENDED_NORMS])) })}
+              className="rounded-lg border border-primary/20 bg-primary-surface px-2.5 py-1.5 text-xs font-semibold text-primary hover:border-primary/40"
+            >
+              Usar recomendadas
+            </button>
+            <button
+              type="button"
+              onClick={() => update({ norms: [] })}
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:border-slate-300 hover:text-slate-700"
+            >
+              Limpiar
+            </button>
+          </div>
         </div>
+        <NormGroup title="Reglamentos RIC" norms={RIC_NORMS} selected={data.norms} onToggle={toggleNorm} />
+        <NormGroup title="Normas complementarias" norms={COMPLEMENTARY_NORMS} selected={data.norms} onToggle={toggleNorm} />
         {data.norms.length > 0 && (
           <div className="mt-3 pt-3 border-t border-slate-100">
-            <p className="text-xs text-slate-500 font-medium">Seleccionadas: <span className="text-primary">{data.norms.join(' · ')}</span></p>
+            <p className="text-xs font-medium text-slate-500">{data.norms.length} norma{data.norms.length === 1 ? '' : 's'} seleccionada{data.norms.length === 1 ? '' : 's'}</p>
           </div>
         )}
       </Card>
 
       <Card>
-        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">Instrumentos de medición</p>
+        <div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Instrumentos de medición</p>
+            <p className="mt-1 text-xs text-slate-400">Marca los equipos utilizados y registra su calibración.</p>
+          </div>
+          <span className="rounded-full bg-primary-surface px-2.5 py-1 text-xs font-bold text-primary">
+            {selectedInstrumentCount} seleccionado{selectedInstrumentCount === 1 ? '' : 's'}
+          </span>
+        </div>
         <div className="space-y-3">
           {data.instruments.map(inst => (
             <div key={inst.id} className={`rounded-xl border p-3.5 transition-all ${inst.selected ? 'border-primary/30 bg-primary-surface/50' : 'border-slate-200 bg-white'}`}>
               <div className="flex items-start gap-3">
                 <button
+                  type="button"
                   onClick={() => toggleInstrument(inst.id)}
+                  aria-pressed={inst.selected}
+                  aria-label={`${inst.selected ? 'Quitar' : 'Seleccionar'} ${inst.name}`}
                   className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-all ${
                     inst.selected ? 'bg-primary border-primary' : 'border-slate-300 bg-white hover:border-primary/50'
                   }`}
@@ -492,6 +623,35 @@ function Step2Norms({ data, update }: { data: WizardData; update: (p: Partial<Wi
           ))}
         </div>
       </Card>
+    </div>
+  );
+}
+
+function NormGroup({ title, norms, selected, onToggle }: { title: string; norms: string[]; selected: string[]; onToggle: (norm: string) => void }) {
+  return (
+    <div className="mb-4 last:mb-0">
+      <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">{title}</p>
+      <div className="flex flex-wrap gap-2">
+        {norms.map(norm => {
+          const isSelected = selected.includes(norm);
+          return (
+            <button
+              key={norm}
+              type="button"
+              onClick={() => onToggle(norm)}
+              aria-pressed={isSelected}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all ${
+                isSelected
+                  ? 'border-primary bg-primary text-white shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary'
+              }`}
+            >
+              {isSelected && <span className="mr-1">✓</span>}
+              {norm}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -550,7 +710,7 @@ function Step3Inspection({ data, update }: { data: WizardData; update: (p: Parti
 
       <Card>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Observaciones de inspección</p>
-        <p className="text-xs text-slate-400 mb-4">Hallazgos de incumplimiento normativo encontrados durante la inspección visual.</p>
+        <p className="text-xs text-slate-400 mb-4">Registra las fallas típicas y hallazgos de incumplimiento encontrados durante la inspección visual.</p>
         <BulletEditor
           items={data.observations}
           onChange={obs => update({ observations: obs })}

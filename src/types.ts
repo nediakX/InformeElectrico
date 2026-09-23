@@ -58,6 +58,8 @@ export interface Report {
   type: ReportType;
   status: ReportStatus;
   projectName: string;
+  objective?: string;
+  scope?: string;
   address: string;
   commune: string;
   region: string;
@@ -76,6 +78,9 @@ export interface Report {
   worksTodo: BulletItem[];
   tests: TestResult[];
   photos: PhotoItem[];
+  plantPhotoUrl?: string;
+  schemaUrl?: string;
+  calcUrl?: string;
   coverPhotoUrl?: string;
   lastSaved: string;
   exportHistory: ExportRecord[];
@@ -85,6 +90,8 @@ export interface Report {
 export interface WizardData {
   // Step 1
   projectName: string;
+  objective: string;
+  scope: string;
   installationType: string;
   voltageLevel: VoltageLevel;
   client: string;

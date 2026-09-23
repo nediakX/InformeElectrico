@@ -384,14 +384,19 @@ function buildInstrumentos(report: Report): (Paragraph | Table)[] {
   ];
 }
 
-function buildInspeccion(report: Report): (Paragraph | Table)[] {
+async function buildInspeccion(report: Report): Promise<(Paragraph | Table)[]> {
   const r = report as ReportExt;
   const obs = report.observations as ReportItemExt[];
+  const plantImage = report.plantPhotoUrl ? await loadImage(report.plantPhotoUrl) : null;
   return [
     h1('3. INSPECCIÓN INICIAL'),
     h2('3.1 Descripción del inmueble y de la instalación existente'),
     new Paragraph({ children: [r.buildingDescription ? new TextRun({ text: r.buildingDescription }) : placeholder('[Número de pisos, distribución de recintos, ubicación del empalme, tablero general y tableros de distribución.]')] }),
-    h2('3.2 Observaciones de la inspección inicial'),
+    h2('3.2 Planta o imagen de emplazamiento'),
+    plantImage
+      ? new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data: plantImage.data, transformation: { width: 430, height: 245 }, type: plantImage.type })] })
+      : new Paragraph({ children: [placeholder('[No se cargó una planta o imagen de emplazamiento.]')] }),
+    h2('3.3 Observaciones de la inspección inicial'),
     new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: 'Registrar cada hallazgo indicando la exigencia normativa incumplida y su nivel de criticidad.' })] }),
     dataTable(
       [
@@ -423,9 +428,11 @@ function buildTrabajos(report: Report): (Paragraph | Table)[] {
   ];
 }
 
-function buildMemoriaCalculo(report: Report): (Paragraph | Table)[] {
+async function buildMemoriaCalculo(report: Report): Promise<(Paragraph | Table)[]> {
   const r = report as ReportExt;
   const circuitos = r.loadCircuits ?? [];
+  const schemaImage = report.schemaUrl ? await loadImage(report.schemaUrl) : null;
+  const calcImage = report.calcUrl ? await loadImage(report.calcUrl) : null;
   return [
     h1('5. MEMORIA DE CÁLCULO Y ESQUEMA UNILINEAL'),
     h2('5.1 Cálculo justificativo'),
@@ -438,11 +445,13 @@ function buildMemoriaCalculo(report: Report): (Paragraph | Table)[] {
       'No se registró memoria de cálculo.',
     ),
     h2('5.2 Esquema unilineal'),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 160, after: 160 },
-      children: [placeholder('(Insertar esquema unilineal del tablero general y tableros de distribución)')],
-    }),
+    schemaImage
+      ? new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 160 }, children: [new ImageRun({ data: schemaImage.data, transformation: { width: 500, height: 300 }, type: schemaImage.type })] })
+      : new Paragraph({ children: [placeholder('[No se cargó un esquema unilineal.')] }),
+    h2('5.3 Cálculos adjuntos'),
+    calcImage
+      ? new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 160 }, children: [new ImageRun({ data: calcImage.data, transformation: { width: 500, height: 300 }, type: calcImage.type })] })
+      : new Paragraph({ children: [placeholder('[No se cargó una imagen de cálculos.')] }),
   ];
 }
 
@@ -469,12 +478,12 @@ function buildEnsayos(report: Report): (Paragraph | Table)[] {
     }),
     dataTable(
       [{ label: 'Circuito ensayado', w: 3026 }, { label: 'Valor medido (Ω)', w: 2000 }, { label: 'Criterio', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      continuidad.map(t => [t.label, val(t.value, ''), t.criterion ?? '', t.status === 'conforme' ? 'Conforme' : t.status === 'no_conforme' ? 'No conforme' : '']),
+      continuidad.map(t => [t.label, val(t.value, ''), t.criterion ?? '', t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
     ),
     h2('6.2 Resistencia de aislación'),
     dataTable(
       [{ label: 'Circuito / tablero', w: 3026 }, { label: 'Tensión de ensayo (V)', w: 2000 }, { label: 'Valor medido (MΩ)', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      aislacion.map(t => [t.label, t.unit ?? '', val(t.value, ''), t.status === 'conforme' ? 'Conforme' : t.status === 'no_conforme' ? 'No conforme' : '']),
+      aislacion.map(t => [t.label, t.unit ?? '', val(t.value, ''), t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
     ),
     h2('6.3 Resistencia de puesta a tierra'),
     campo('Valor medido:', r.groundingResistanceOhm, '[__] Ω'),
@@ -486,12 +495,12 @@ function buildEnsayos(report: Report): (Paragraph | Table)[] {
     h2('6.4 Protecciones diferenciales'),
     dataTable(
       [{ label: 'Tablero / circuito', w: 3026 }, { label: 'IΔn (mA)', w: 2000 }, { label: 'Tiempo de disparo (ms)', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      diferencial.map(t => [t.label, t.unit ?? '', val(t.value, ''), t.status === 'conforme' ? 'Conforme' : t.status === 'no_conforme' ? 'No conforme' : '']),
+      diferencial.map(t => [t.label, t.unit ?? '', val(t.value, ''), t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
     ),
     h2('6.5 Medición de niveles de iluminación (luxometría)'),
     dataTable(
       [{ label: 'Recinto', w: 3026 }, { label: 'Lux medidos', w: 2000 }, { label: 'Lux exigidos', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      luxometria.map(t => [t.label, val(t.value, ''), t.criterion ?? '', t.status === 'conforme' ? 'Conforme' : t.status === 'no_conforme' ? 'No conforme' : '']),
+      luxometria.map(t => [t.label, val(t.value, ''), t.criterion ?? '', t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
     ),
   ];
 
@@ -644,12 +653,12 @@ async function exportDocx(report: Report, creator: ExportCreator, options: Expor
     ...(options.includeIndex ? buildIndex(report, creator) : []),
     ...buildGeneralidades(report, creator),
     ...buildInstrumentos(report),
-    ...buildInspeccion(report),
+    ...(await buildInspeccion(report)),
     ...buildTrabajos(report),
   ];
 
   if (report.type !== 'imagenes') {
-    children.push(...buildMemoriaCalculo(report));
+    children.push(...(await buildMemoriaCalculo(report)));
   }
   if (report.type === 'verificacion') {
     children.push(new Paragraph({ children: [new PageBreak()] }));
@@ -843,7 +852,16 @@ async function exportPdf(report: Report, creator: ExportCreator, options: Export
   y = pdfHeading(pdf, '3. INSPECCIÓN INICIAL — Observaciones', y + 6);
   y = pdfHeading(pdf, '3.1 Descripción del inmueble y de la instalación existente', y, 2);
   y = addPdfText(pdf, r.buildingDescription || '[Número de pisos, distribución de recintos, ubicación del empalme y tableros.]', y, { italic: !r.buildingDescription, gray: !r.buildingDescription });
-  y = pdfHeading(pdf, '3.2 Observaciones de la inspección inicial', y + 4, 2);
+  y = pdfHeading(pdf, '3.2 Planta o imagen de emplazamiento', y + 4, 2);
+  const plantImage = report.plantPhotoUrl ? await loadImage(report.plantPhotoUrl) : null;
+  if (plantImage) {
+    if (y > 210) { pdf.addPage(); y = 18; }
+    pdf.addImage(plantImage.dataUrl, plantImage.type === 'png' ? 'PNG' : 'JPEG', 65, y, 80, 52, undefined, 'FAST');
+    y += 58;
+  } else {
+    y = addPdfText(pdf, '[No se cargó una planta o imagen de emplazamiento.]', y, { italic: true, gray: true });
+  }
+  y = pdfHeading(pdf, '3.3 Observaciones de la inspección inicial', y + 4, 2);
   y = pdfTable(pdf, ['N°', 'Observación', 'Norma', 'Criticidad'],
     (report.observations as ReportItemExt[]).map((o, i) => [String(i + 1), o.text, o.norm ?? '', o.severity ?? '']),
     y, 'No se registraron observaciones.');
@@ -863,7 +881,23 @@ async function exportPdf(report: Report, creator: ExportCreator, options: Export
     const circuits = r.loadCircuits ?? [];
     y = pdfTable(pdf, ['Circuito', 'Potencia (W)', 'Corriente (A)', 'Conductor (mm²)', 'Protección', 'ΔV (%)'], circuits.map(c => [c.name, val(c.powerW, ''), val(c.currentA, ''), c.conductorMm2 ?? '', c.protection ?? '', val(c.voltageDropPct, '')]), y, 'No se registró memoria de cálculo.');
     y = pdfHeading(pdf, '5.2 Esquema unilineal', y + 4, 2);
-    y = addPdfText(pdf, '[Insertar esquema unilineal del tablero general y tableros de distribución.]', y, { italic: true, gray: true });
+    const schemaImage = report.schemaUrl ? await loadImage(report.schemaUrl) : null;
+    if (schemaImage) {
+      if (y > 210) { pdf.addPage(); y = 18; }
+      pdf.addImage(schemaImage.dataUrl, schemaImage.type === 'png' ? 'PNG' : 'JPEG', 65, y, 80, 52, undefined, 'FAST');
+      y += 58;
+    } else {
+      y = addPdfText(pdf, '[No se cargó un esquema unilineal.]', y, { italic: true, gray: true });
+    }
+    y = pdfHeading(pdf, '5.3 Cálculos adjuntos', y + 4, 2);
+    const calcImage = report.calcUrl ? await loadImage(report.calcUrl) : null;
+    if (calcImage) {
+      if (y > 210) { pdf.addPage(); y = 18; }
+      pdf.addImage(calcImage.dataUrl, calcImage.type === 'png' ? 'PNG' : 'JPEG', 65, y, 80, 52, undefined, 'FAST');
+      y += 58;
+    } else {
+      y = addPdfText(pdf, '[No se cargó una imagen de cálculos.]', y, { italic: true, gray: true });
+    }
   }
 
   if (report.type === 'verificacion') {

@@ -235,6 +235,29 @@ export default function App() {
     }
   };
 
+  const handleStartQuote = async (id?: string) => {
+    let project = id ? reports.find(report => report.id === id) : undefined;
+    if (!project && user && selectedTemplate) {
+      try {
+        project = await createReport(user.id, {
+          type: selectedTemplate,
+          status: 'borrador',
+          projectName: 'Nuevo proyecto',
+          date: new Date().toISOString().slice(0, 10),
+          exportHistory: [],
+        });
+        setReports(rs => [project!, ...rs]);
+      } catch (e) {
+        showToast(`No se pudo crear el proyecto: ${(e as Error).message}`, 'error');
+        return;
+      }
+    }
+    if (!project) return;
+    setQuotingReportId(project.id);
+    setSelectedTemplate(project.type);
+    setView('quote');
+  };
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setUser(null);
@@ -275,13 +298,7 @@ export default function App() {
           onNewReport={() => setView('template')}
           onEditReport={handleEditReport}
           onExportReport={id => setExportingReportId(id)}
-          onQuoteReport={id => {
-            const project = reports.find(report => report.id === id);
-            if (!project) return;
-            setQuotingReportId(id);
-            setSelectedTemplate(project.type);
-            setView('quote');
-          }}
+          onQuoteReport={id => void handleStartQuote(id)}
           onDeleteReport={handleDeleteReport}
           onDeleteReports={handleDeleteReports}
           onChangeStatus={handleChangeStatus}
@@ -302,17 +319,16 @@ export default function App() {
         <ProjectView
           reportType={selectedTemplate}
           onGenerateReport={() => setView('wizard')}
-          onGenerateQuote={() => setView('quote')}
+          onGenerateQuote={() => void handleStartQuote()}
           onBack={() => setView('template')}
         />
       )}
 
       {view === 'quote' && selectedTemplate && (
         <QuoteFormView
-          reportType={selectedTemplate}
-          projectName={quotingReportId ? reports.find(report => report.id === quotingReportId)?.projectName : undefined}
-          onBack={() => quotingReportId ? setView('dashboard') : setView('project')}
-          onSaved={() => setView('project')}
+          report={reports.find(report => report.id === quotingReportId)!}
+          onBack={() => setView('dashboard')}
+          onSaved={() => setView('dashboard')}
         />
       )}
 
@@ -320,6 +336,7 @@ export default function App() {
         <WizardView
           reportType={selectedTemplate}
           initialData={wizardInitialData}
+          offlineDraftKey={`${user?.id ?? 'local'}-${editingReportId ?? draftId ?? `nuevo-${selectedTemplate}`}`}
           onSaveDraft={handleSaveDraft}
           onFinish={handleFinishWizard}
           onBack={() => setView('dashboard')}
@@ -368,6 +385,8 @@ export default function App() {
 function wizardDataToReport(data: WizardData): Omit<Report, 'id' | 'type' | 'status' | 'lastSaved' | 'exportHistory' | 'wizardStep' | 'coverPhotoUrl'> {
   return {
     projectName: data.projectName,
+    objective: data.objective,
+    scope: data.scope,
     address: data.address,
     commune: data.commune,
     region: data.region,
@@ -386,12 +405,17 @@ function wizardDataToReport(data: WizardData): Omit<Report, 'id' | 'type' | 'sta
     worksTodo: data.worksTodo,
     tests: data.tests,
     photos: data.photos,
+    plantPhotoUrl: data.plantPhotoUrl,
+    schemaUrl: data.schemaUrl,
+    calcUrl: data.calcUrl,
   };
 }
 
 function reportToWizardData(report: Report): Partial<WizardData> {
   return {
     projectName: report.projectName,
+    objective: report.objective ?? '',
+    scope: report.scope ?? '',
     installationType: report.installationType,
     voltageLevel: report.voltageLevel ?? 'Baja tensión',
     client: report.client,
@@ -410,5 +434,8 @@ function reportToWizardData(report: Report): Partial<WizardData> {
     worksTodo: report.worksTodo,
     tests: report.tests.length ? report.tests : undefined,
     photos: report.photos,
+    plantPhotoUrl: report.plantPhotoUrl ?? '',
+    schemaUrl: report.schemaUrl ?? '',
+    calcUrl: report.calcUrl ?? '',
   };
 }

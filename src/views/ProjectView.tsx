@@ -39,7 +39,7 @@ export default function ProjectView({ reportType, onGenerateReport, onGenerateQu
           </button>
           <button onClick={onGenerateQuote} className="group rounded-2xl border border-accent/30 bg-white p-6 text-left shadow-sm transition hover:-translate-y-1 hover:border-accent hover:shadow-xl">
             <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 text-accent-dark"><svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h5M8 16h8"/></svg></div>
-            <p className="text-xl font-bold text-slate-900">Generar cotización</p><p className="mt-2 text-sm text-slate-500">Arma un presupuesto claro, ordenado y listo para conversar con tu cliente.</p>
+            <p className="text-xl font-bold text-slate-900">Generar cotización del proyecto</p><p className="mt-2 text-sm text-slate-500">Se creará dentro del mismo proyecto para compartir cliente, dirección e informe técnico.</p>
             <span className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-accent-dark">Preparar propuesta <span className="transition group-hover:translate-x-1">→</span></span>
           </button>
         </section>
