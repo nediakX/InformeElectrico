@@ -135,7 +135,7 @@ export async function resetPasswordWithCode(email: string, code: string, newPass
 
 /** Iniciales para el avatar; si aún no hay nombre, usa la primera letra del correo. */
 export function getInitials(name: string, email = ''): string {
-  const fromName = name.trim().split(/\s+/).filter(Boolean).map(n => n[0]).join('').slice(0, 2);
+  const fromName = name.trim().split(/\s+/).filter(Boolean).map(n => n[0]).join('').slice(0, 1);
   return (fromName || email.trim()[0] || '?').toUpperCase();
 }
 
