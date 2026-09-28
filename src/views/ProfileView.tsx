@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { UserProfile, Instrument, LicenseClass } from '../types';
-import { CompanyData, deleteAccount, fetchInstruments, fetchProfile, saveProfile } from '../lib/auth';
+import { changePassword, CompanyData, getInitials, deleteAccount, fetchInstruments, fetchProfile, saveProfile } from '../lib/auth';
 
 interface Props {
   user: UserProfile;
@@ -33,6 +33,10 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -47,6 +51,25 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
     });
     return () => { active = false; };
   }, [user.id, user.email, showToast]);
+
+  const handleChangePassword = async () => {
+    if (!currentPassword) return showToast('Ingresa tu contraseña actual.', 'error');
+    if (newPassword.length < 8) return showToast('La nueva contraseña debe tener al menos 8 caracteres.', 'error');
+    if (newPassword !== confirmNewPassword) return showToast('Las contraseñas nuevas no coinciden.', 'error');
+
+    setChangingPassword(true);
+    try {
+      await changePassword(user.email, currentPassword, newPassword);
+      showToast('Contraseña actualizada correctamente.', 'success');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+    } catch (error) {
+      showToast((error as Error).message, 'error');
+    } finally {
+      setChangingPassword(false);
+    }
+  };
 
   const patch = (p: Partial<typeof form>) => { setForm(f => ({ ...f, ...p })); setDirty(true); };
   const patchCompany = (p: Partial<typeof company>) => { setCompany(c => ({ ...c, ...p })); setDirty(true); };
@@ -112,10 +135,10 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
           <div className="flex items-center gap-4 flex-1 min-w-0">
             {/* Avatar */}
             <div className="w-12 h-12 rounded-full bg-accent flex items-center justify-center text-primary-dark font-bold text-lg shrink-0">
-              {user.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
+              {getInitials(user.name, user.email)}
             </div>
             <div className="min-w-0">
-              <p className="font-bold leading-tight truncate">{user.name}</p>
+              <p className="font-bold leading-tight truncate">{user.name || user.email}</p>
               <div className="flex items-center gap-2 mt-0.5">
                 <span className="text-xs bg-accent/20 text-accent px-2 py-0.5 rounded font-semibold border border-accent/30">
                   Clase {user.licenseClass}
@@ -344,16 +367,20 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
           <>
             <Section title="Cambiar contraseña" subtitle="Utiliza una contraseña segura de al menos 8 caracteres">
               <Field label="Contraseña actual">
-                <Input type="password" placeholder="••••••••" onChange={() => setDirty(true)} />
+                <Input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="••••••••" />
               </Field>
               <Field label="Nueva contraseña">
-                <Input type="password" placeholder="••••••••" onChange={() => setDirty(true)} />
+                <Input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="••••••••" />
               </Field>
               <Field label="Confirmar nueva contraseña">
-                <Input type="password" placeholder="••••••••" onChange={() => setDirty(true)} />
+                <Input type="password" value={confirmNewPassword} onChange={e => setConfirmNewPassword(e.target.value)} placeholder="••••••••" />
               </Field>
-              <button className="w-full py-2.5 bg-primary hover:bg-primary-light text-white font-semibold rounded-xl text-sm transition-colors">
-                Cambiar contraseña
+              <button
+                onClick={handleChangePassword}
+                disabled={changingPassword}
+                className="w-full py-2.5 bg-primary hover:bg-primary-light text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-70"
+              >
+                {changingPassword ? 'Cambiando…' : 'Cambiar contraseña'}
               </button>
             </Section>
 

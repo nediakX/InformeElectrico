@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Report, ReportStatus, ReportType, UserProfile } from '../types';
+import { getInitials } from '../lib/auth';
 import { StatusBadge, TypeBadge } from '../components/SharedComponents';
 
 interface Props {
@@ -123,12 +124,12 @@ export default function DashboardView({
                 onClick={() => setShowProfile(!showProfile)}
                 className="w-9 h-9 rounded-full bg-primary-light flex items-center justify-center text-white font-semibold text-sm hover:bg-accent hover:text-primary-dark transition-colors"
               >
-                {user.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                {getInitials(user.name, user.email)}
               </button>
               {showProfile && (
                 <div className="absolute right-0 top-full mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-50">
                   <div className="px-4 py-3 border-b border-slate-100">
-                    <p className="font-semibold text-slate-900 text-sm">{user.name}</p>
+                    <p className="font-semibold text-slate-900 text-sm">{user.name || user.email}</p>
                     <p className="text-xs text-slate-500">{user.email}</p>
                     <div className="flex items-center gap-2 mt-1.5">
                       <span className="text-xs bg-primary-surface text-primary px-2 py-0.5 rounded font-semibold border border-primary/20">

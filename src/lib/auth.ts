@@ -60,6 +60,7 @@ export function authErrorMessage(message: string): string {
   if (m.includes('user already registered')) return 'Ya existe una cuenta con este correo.';
   if (m.includes('password should be at least')) return 'La contraseña debe tener al menos 6 caracteres.';
   if (m.includes('unable to validate email')) return 'El correo no tiene un formato válido.';
+  if (m.includes('email rate limit')) return 'Se alcanzó el límite de correos de confirmación por ahora. Espera unos 30-60 minutos e inténtalo de nuevo.';
   if (m.includes('rate limit') || m.includes('too many')) return 'Demasiados intentos. Espera un momento y vuelve a intentar.';
   return message;
 }
@@ -84,6 +85,10 @@ export async function signUp(params: {
     email: params.email.trim(),
     password: params.password,
     options: {
+      // Sin esto, Supabase redirige al "Site URL" configurado en el dashboard
+      // (que puede apuntar a otro lado). Con esto, el link del correo siempre
+      // vuelve a la página desde la que se registró la persona.
+      emailRedirectTo: `${window.location.origin}/`,
       data: {
         name: params.name,
         rut: params.rut,
@@ -108,9 +113,42 @@ export async function resetPassword(email: string) {
   if (error) throw new Error(authErrorMessage(error.message));
 }
 
+/**
+ * Recuperación 100% dentro de la app: valida el código de 6 dígitos que llegó
+ * al correo (crea la sesión) y enseguida guarda la contraseña nueva.
+ */
+export async function resetPasswordWithCode(email: string, code: string, newPassword: string) {
+  const { error } = await supabase.auth.verifyOtp({
+    email: email.trim(),
+    token: code.trim(),
+    type: 'recovery',
+  });
+  if (error) {
+    const m = error.message.toLowerCase();
+    if (m.includes('expired') || m.includes('invalid')) {
+      throw new Error('El código es incorrecto o ya venció. Pide uno nuevo.');
+    }
+    throw new Error(authErrorMessage(error.message));
+  }
+  await updatePassword(newPassword);
+}
+
+/** Iniciales para el avatar; si aún no hay nombre, usa la primera letra del correo. */
+export function getInitials(name: string, email = ''): string {
+  const fromName = name.trim().split(/\s+/).filter(Boolean).map(n => n[0]).join('').slice(0, 2);
+  return (fromName || email.trim()[0] || '?').toUpperCase();
+}
+
 export async function updatePassword(newPassword: string) {
   const { error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) throw new Error(authErrorMessage(error.message));
+}
+
+/** Cambio de contraseña desde Mi Perfil: reverifica la contraseña actual antes de aplicar la nueva. */
+export async function changePassword(email: string, currentPassword: string, newPassword: string): Promise<void> {
+  const { error: verifyError } = await supabase.auth.signInWithPassword({ email, password: currentPassword });
+  if (verifyError) throw new Error('La contraseña actual no es correcta.');
+  await updatePassword(newPassword);
 }
 
 /** Perfil del usuario autenticado. Lo crea si el trigger no alcanzó a hacerlo. */

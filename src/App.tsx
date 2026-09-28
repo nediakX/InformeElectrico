@@ -16,6 +16,13 @@ import { exportReport } from './lib/export';
 
 type View = 'login' | 'dashboard' | 'template' | 'project' | 'quote' | 'wizard' | 'profile';
 
+// Se lee UNA sola vez, al cargar el módulo, antes de que el cliente de Supabase
+// procese y limpie el hash de la URL. Así sabemos si esta carga de la página
+// viene del link "Confirmar mi correo" del email, para mostrar un aviso propio
+// en vez de dejar que la persona caiga en el login sin ninguna explicación.
+const CAME_FROM_EMAIL_CONFIRMATION =
+  typeof window !== 'undefined' && window.location.hash.includes('type=signup');
+
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [view, setView] = useState<View>('login');
@@ -32,6 +39,7 @@ export default function App() {
   const draftIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
   const profileNoticeUserRef = useRef<string | null>(null);
+  const pendingEmailConfirmedToastRef = useRef(CAME_FROM_EMAIL_CONFIRMATION);
 
   const showToast = useCallback((message: string, type: ToastType = 'info', action?: ToastItem['action']) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -71,6 +79,12 @@ export default function App() {
         const { user: profile } = profileData;
         if (!active) return;
         setUser(profile);
+        if (pendingEmailConfirmedToastRef.current) {
+          pendingEmailConfirmedToastRef.current = false;
+          showToast('¡Tu correo fue confirmado! Bienvenido a InfoElec.', 'success');
+          // Limpia el #access_token=...&type=signup de la barra de direcciones.
+          window.history.replaceState(null, '', window.location.pathname);
+        }
         const profileNeedsUpdate = !profile.name.trim() || !profile.rut.trim() || !profile.company.trim() || !profileData.company.rut.trim();
         if (profileNeedsUpdate && profileNoticeUserRef.current !== userId) {
           profileNoticeUserRef.current = userId;

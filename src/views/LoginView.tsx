@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { LicenseClass } from '../types';
-import { resetPassword, signIn, signUp } from '../lib/auth';
+import { resetPassword, resetPasswordWithCode, signIn } from '../lib/auth';
 
 interface Props {
   /** Opcional: para mostrar avisos globales. */
@@ -8,18 +7,29 @@ interface Props {
 }
 
 export default function LoginView({ showToast }: Props) {
-  const [tab, setTab] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
-  const [rut, setRut] = useState('');
-  const [licenseClass, setLicenseClass] = useState<LicenseClass>('D');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [mode, setMode] = useState<'login' | 'forgot'>('login');
+  const [codeSent, setCodeSent] = useState(false);
+  const [code, setCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
-  const switchTab = (t: 'login' | 'register') => {
-    setTab(t);
+  const openForgot = () => {
+    setMode('forgot');
+    setCodeSent(false);
+    setCode('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setError('');
+    setNotice('');
+  };
+
+  const backToLogin = () => {
+    setMode('login');
     setError('');
     setNotice('');
   };
@@ -33,25 +43,11 @@ export default function LoginView({ showToast }: Props) {
       setError('Ingresa tu correo y contraseña.');
       return;
     }
-    if (tab === 'register') {
-      if (!name.trim()) return setError('Ingresa tu nombre completo.');
-      if (!rut.trim()) return setError('Ingresa tu RUT.');
-      if (password.length < 6) return setError('La contraseña debe tener al menos 6 caracteres.');
-    }
 
     setLoading(true);
     try {
-      if (tab === 'login') {
-        await signIn(email, password);
-        // App.tsx escucha onAuthStateChange y cambia de vista solo.
-      } else {
-        const { needsEmailConfirmation } = await signUp({ email, password, name, rut, licenseClass });
-        if (needsEmailConfirmation) {
-          setNotice('Cuenta creada. Revisa tu correo para confirmarla y luego inicia sesión.');
-          setTab('login');
-          setPassword('');
-        }
-      }
+      await signIn(email, password);
+      // App.tsx escucha onAuthStateChange y cambia de vista solo.
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -59,18 +55,43 @@ export default function LoginView({ showToast }: Props) {
     }
   };
 
-  const handleReset = async () => {
+  // Paso 1: enviar el código al correo
+  const handleSendCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
     if (!email.trim()) {
-      setError('Escribe tu correo y vuelve a tocar “¿Olvidaste tu contraseña?”.');
+      setError('Escribe tu correo electrónico.');
       return;
     }
+    setLoading(true);
     try {
       await resetPassword(email);
-      setError('');
-      setNotice('Te enviamos un enlace para crear una contraseña nueva.');
-      showToast?.('Correo de recuperación enviado', 'success');
+      setCodeSent(true);
+      setNotice('Te enviamos un código a tu correo. Ingrésalo abajo junto con tu nueva contraseña.');
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Paso 2: validar el código y guardar la contraseña nueva, todo dentro de la app
+  const handleConfirmReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    if (!code.trim()) return setError('Ingresa el código que te llegó al correo.');
+    if (newPassword.length < 8) return setError('La contraseña debe tener al menos 8 caracteres.');
+    if (newPassword !== confirmPassword) return setError('Las contraseñas no coinciden.');
+    setLoading(true);
+    try {
+      await resetPasswordWithCode(email, code, newPassword);
+      showToast?.('Contraseña actualizada correctamente.', 'success');
+      // App.tsx detecta la sesión y te lleva al dashboard.
+    } catch (err) {
+      setError((err as Error).message);
+      setLoading(false);
     }
   };
 
@@ -149,44 +170,14 @@ export default function LoginView({ showToast }: Props) {
           </div>
 
           <h2 className="text-2xl font-bold text-slate-900 mb-1">
-            {tab === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}
+            {mode === 'login' ? 'Iniciar sesión' : 'Recuperar contraseña'}
           </h2>
           <p className="text-slate-500 text-sm mb-6">
-            {tab === 'login' ? 'Accede a tu cuenta de instalador' : 'Registra tu cuenta SEC'}
+            {mode === 'login' ? 'Accede a tu cuenta de instalador' : 'Te enviaremos un código a tu correo para crear una contraseña nueva.'}
           </p>
 
-          <div className="flex bg-slate-200 rounded-lg p-0.5 mb-6">
-            {(['login', 'register'] as const).map(t => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => switchTab(t)}
-                className={`flex-1 py-1.5 text-sm font-semibold rounded-md transition-all ${
-                  tab === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                {t === 'login' ? 'Ingresar' : 'Registrarse'}
-              </button>
-            ))}
-          </div>
-
+          {mode === 'login' ? (
           <form onSubmit={handleSubmit} className="space-y-4">
-            {tab === 'register' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">
-                  Nombre completo
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  autoComplete="name"
-                  placeholder="Juan Pérez González"
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
-                />
-              </div>
-            )}
-
             <div>
               <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">
                 Correo electrónico
@@ -209,46 +200,17 @@ export default function LoginView({ showToast }: Props) {
                 type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
+                autoComplete="current-password"
                 placeholder="••••••••"
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
               />
             </div>
 
-            {tab === 'register' && (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">RUT</label>
-                  <input
-                    type="text"
-                    value={rut}
-                    onChange={e => setRut(e.target.value)}
-                    placeholder="12.345.678-9"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Clase SEC</label>
-                  <select
-                    value={licenseClass}
-                    onChange={e => setLicenseClass(e.target.value as LicenseClass)}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all"
-                  >
-                    <option value="D">Clase D</option>
-                    <option value="B">Clase B</option>
-                    <option value="A">Clase A</option>
-                  </select>
-                </div>
-              </div>
-            )}
-
-            {tab === 'login' && (
-              <div className="text-right">
-                <button type="button" onClick={handleReset} className="text-xs text-primary hover:text-primary-light font-medium">
-                  ¿Olvidaste tu contraseña?
-                </button>
-              </div>
-            )}
+            <div className="text-right">
+              <button type="button" onClick={openForgot} className="text-xs text-primary hover:text-primary-light font-medium">
+                ¿Olvidaste tu contraseña?
+              </button>
+            </div>
 
             {error && (
               <div className="flex items-start gap-2 bg-danger-surface border border-danger/20 rounded-xl px-3.5 py-2.5">
@@ -279,13 +241,107 @@ export default function LoginView({ showToast }: Props) {
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
                   </svg>
-                  {tab === 'login' ? 'Ingresando…' : 'Creando cuenta…'}
+                  Ingresando…
                 </>
               ) : (
-                tab === 'login' ? 'Iniciar sesión' : 'Crear cuenta'
+                'Iniciar sesión'
               )}
             </button>
           </form>
+          ) : (
+            <form onSubmit={codeSent ? handleConfirmReset : handleSendCode} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Correo electrónico</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  disabled={codeSent}
+                  autoComplete="email"
+                  placeholder="instalador@empresa.cl"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300 disabled:bg-slate-100 disabled:text-slate-500"
+                />
+              </div>
+
+              {codeSent && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Código del correo</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={code}
+                      onChange={e => setCode(e.target.value.replace(/\s/g, ''))}
+                      maxLength={8}
+                      autoComplete="one-time-code"
+                      placeholder="123456"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300 font-mono tracking-widest"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Nueva contraseña</label>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={e => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="••••••••"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Confirmar nueva contraseña</label>
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={e => setConfirmPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="••••••••"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
+                    />
+                  </div>
+                </>
+              )}
+
+              {error && (
+              <div className="flex items-start gap-2 bg-danger-surface border border-danger/20 rounded-xl px-3.5 py-2.5">
+                <p className="text-xs text-danger leading-relaxed">{error}</p>
+              </div>
+            )}
+            {notice && (
+              <div className="flex items-start gap-2 bg-success-surface border border-success/20 rounded-xl px-3.5 py-2.5">
+                <p className="text-xs text-success leading-relaxed">{notice}</p>
+              </div>
+            )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-primary hover:bg-primary-light text-white font-semibold rounded-xl transition-all flex items-center justify-center gap-2 disabled:opacity-70"
+              >
+                {loading ? (
+                  <>
+                    <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                  </svg>
+                    {codeSent ? 'Guardando…' : 'Enviando…'}
+                  </>
+                ) : codeSent ? 'Guardar nueva contraseña' : 'Enviar código'}
+              </button>
+
+              <div className="flex items-center justify-between text-xs">
+                <button type="button" onClick={backToLogin} className="text-slate-500 hover:text-slate-700 font-medium">
+                  ← Volver a iniciar sesión
+                </button>
+                {codeSent && (
+                  <button type="button" onClick={() => { setCodeSent(false); setCode(''); setNotice(''); setError(''); }} className="text-primary hover:text-primary-light font-medium">
+                    Reenviar código
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
 
           <p className="mt-6 text-center text-xs text-slate-400">
             Plataforma compatible con normativa SEC/RIC · Chile
