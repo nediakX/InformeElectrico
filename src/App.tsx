@@ -4,7 +4,7 @@ import { Instrument, Quote, Report, ReportStatus, ReportType, UserProfile, Wizar
 import LoginView from './views/LoginView';
 import DashboardView from './views/DashboardView';
 import TemplateSelectView from './views/TemplateSelectView';
-import WizardView from './views/WizardView';
+import WizardView from './views/wizard/WizardView';
 import ExportModal, { ExportAction } from './views/ExportModal';
 import ProfileView from './views/ProfileView';
 import ProjectView from './views/ProjectView';
