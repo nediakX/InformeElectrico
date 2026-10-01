@@ -22,3 +22,6 @@ logs/
 
 .vercel
 .env*
+
+# Supabase CLI (estado local de "supabase link")
+supabase/.temp/
