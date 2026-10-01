@@ -3,7 +3,14 @@
 -- Ejecutar una vez en Supabase → SQL Editor. Es idempotente (se puede re-ejecutar).
 -- La app funciona sin esta migración (guarda localmente lo que falte), pero
 -- con ella todo queda sincronizado en la nube y protegido con RLS.
+--
+-- Cómo aplicarla: Supabase → SQL Editor → New query → pegar TODO este archivo → Run.
+-- Al terminar debe decir "Success. No rows returned". Luego recarga la app: lo que
+-- estaba guardado solo en el dispositivo (cotizaciones, objetivo, alcance, etc.)
+-- se sube automáticamente a la nube.
 -- ============================================================================
+
+begin;
 
 -- 1) Informes: objetivo, alcance, nivel de tensión y datos técnicos -----------
 alter table public.reports add column if not exists objective text;
@@ -49,6 +56,10 @@ create trigger quotes_touch_updated_at before update on public.quotes
   for each row execute function public.touch_updated_at();
 
 alter table public.quotes enable row level security;
+
+-- Solo usuarios autenticados acceden a la tabla (siempre filtrado por RLS).
+revoke all on table public.quotes from anon;
+grant select, insert, update, delete on table public.quotes to authenticated;
 
 drop policy if exists "quotes_select_own" on public.quotes;
 create policy "quotes_select_own" on public.quotes for select to authenticated
@@ -116,6 +127,12 @@ update storage.buckets
    set file_size_limit = 10485760,
        allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif']
  where id = 'report-photos';
+
+commit;
+
+-- La API de Supabase (PostgREST) debe recargar el esquema para ver las columnas
+-- y la tabla nuevas de inmediato.
+notify pgrst, 'reload schema';
 
 -- 6) Verificación recomendada --------------------------------------------------
 -- Confirma que RLS está activo en todas las tablas de la app:

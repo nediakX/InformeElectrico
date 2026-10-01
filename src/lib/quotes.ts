@@ -277,7 +277,11 @@ export function quotesStoredLocally(): boolean {
 export async function fetchQuotes(userId: string): Promise<Quote[]> {
   if (quotesTableAvailable) {
     const { data, error } = await supabase.from('quotes').select('*').order('updated_at', { ascending: false });
-    if (!error) return (data as QuoteRow[]).map(rowToQuote);
+    if (!error) {
+      const cloud = (data as QuoteRow[]).map(rowToQuote);
+      const pendingLocal = readLocalQuotes(userId);
+      return pendingLocal.length ? uploadLocalQuotes(userId, cloud, pendingLocal) : cloud;
+    }
     if (!isMissingTable(error)) throw error;
     quotesTableAvailable = false;
     console.warn('[InfoElec] La tabla "quotes" no existe. Aplica supabase/migrations/20261001_mejoras.sql; mientras tanto las cotizaciones se guardan en este dispositivo.');
@@ -285,10 +289,41 @@ export async function fetchQuotes(userId: string): Promise<Quote[]> {
   return readLocalQuotes(userId);
 }
 
+/**
+ * Tras aplicar la migración: sube las cotizaciones que estaban guardadas solo en
+ * este dispositivo y las borra del almacenamiento local. Las que fallen (por
+ * ejemplo, si su proyecto fue eliminado) se conservan localmente y se muestran igual.
+ */
+async function uploadLocalQuotes(userId: string, cloud: Quote[], local: Quote[]): Promise<Quote[]> {
+  const uploaded: Quote[] = [];
+  const failed: Quote[] = [];
+  const usedNumbers = new Set(cloud.map(q => q.data.number));
+  for (const quote of local) {
+    // Si el número ya existe en la nube, se le agrega un sufijo para no chocar con el índice único.
+    let number = quote.data.number;
+    for (let n = 2; usedNumbers.has(number); n += 1) number = `${quote.data.number}-${n}`;
+    const payload = { user_id: userId, report_id: quote.reportId, status: quote.status, data: { ...quote.data, number }, total: Math.round(quote.total) };
+    const { data, error } = await supabase.from('quotes').insert(payload).select('*').single();
+    if (error) {
+      console.warn('[InfoElec] No se pudo sincronizar la cotización local', quote.data.number, error.message);
+      failed.push(quote);
+    } else {
+      usedNumbers.add(number);
+      uploaded.push(rowToQuote(data as QuoteRow));
+    }
+  }
+  try { writeLocalQuotes(userId, failed); } catch { /* sin storage */ }
+  if (uploaded.length) console.info(`[InfoElec] ${uploaded.length} cotización(es) locales sincronizadas con la nube.`);
+  return [...uploaded, ...cloud, ...failed].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
 export async function saveQuote(userId: string, quote: Omit<Quote, 'id' | 'updatedAt'> & { id?: string }): Promise<Quote> {
   const payload = { report_id: quote.reportId, status: quote.status, data: quote.data, total: Math.round(quote.total) };
   if (quotesTableAvailable) {
-    const query = quote.id
+    // Una cotización con id "local-…" nunca estuvo en la nube: se inserta como nueva.
+    const isCloudId = quote.id && !quote.id.startsWith('local-');
+    if (quote.id && !isCloudId) writeLocalQuotes(userId, readLocalQuotes(userId).filter(q => q.id !== quote.id));
+    const query = isCloudId
       ? supabase.from('quotes').update(payload).eq('id', quote.id).select('*').single()
       : supabase.from('quotes').insert({ user_id: userId, ...payload }).select('*').single();
     const { data, error } = await query;

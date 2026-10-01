@@ -180,7 +180,39 @@ export async function fetchReports(): Promise<Report[]> {
     .select('*')
     .order('updated_at', { ascending: false });
   if (error) throw error;
-  return (data as ReportRow[]).map(rowToReport);
+  const rows = data as ReportRow[];
+  await uploadLocalExtras(rows);
+  return rows.map(rowToReport);
+}
+
+/**
+ * Tras aplicar la migración: los valores que se guardaron en el dispositivo
+ * porque faltaba la columna (objetivo, alcance, tensión, datos técnicos) se
+ * suben a la nube y se eliminan del almacenamiento local. Solo se completa lo
+ * que en la nube está vacío, para no pisar datos editados desde otro equipo.
+ */
+async function uploadLocalExtras(rows: ReportRow[]) {
+  const record = (row: ReportRow) => row as unknown as Record<string, unknown>;
+  const isEmpty = (v: unknown) => v === null || v === '' || (typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.keys(v).length);
+  for (const row of rows) {
+    const local = readLocalExtras(row.id);
+    const columns = Object.keys(local).filter(col => col !== 'voltageLevel');
+    if (!columns.length) continue;
+    // Si la columna sigue sin existir en la nube, el dato se queda en el dispositivo.
+    const available = columns.filter(col => col in record(row));
+    if (!available.length) continue;
+    const patch = Object.fromEntries(available.filter(col => isEmpty(record(row)[col]) && !isEmpty(local[col])).map(col => [col, local[col]]));
+    if (Object.keys(patch).length) {
+      const { error } = await supabase.from('reports').update(patch).eq('id', row.id);
+      if (error) { console.warn('[InfoElec] No se pudieron sincronizar datos locales del informe', row.id, error.message); continue; }
+      Object.assign(row, patch);
+    }
+    const remaining = Object.fromEntries(columns.filter(col => !available.includes(col)).map(col => [col, local[col]]));
+    try {
+      if (Object.keys(remaining).length) localStorage.setItem(LOCAL_DETAILS_PREFIX + row.id, JSON.stringify(remaining));
+      else localStorage.removeItem(LOCAL_DETAILS_PREFIX + row.id);
+    } catch { /* sin storage */ }
+  }
 }
 
 export async function createReport(userId: string, report: Partial<Report>): Promise<Report> {
