@@ -7,6 +7,7 @@ import {
 import { CATEGORICAL } from '../lib/palette';
 import { Issuer } from '../lib/company';
 import { formatRut, isValidRut } from '../lib/security';
+import { friendlyError } from '../lib/errors';
 import type { ClientRecord } from '../lib/clients';
 import { ClientSuggestions, RutKindBadge } from '../components/ClientSuggest';
 import { CompanyLookupButton } from '../components/CompanyLookup';
@@ -161,7 +162,7 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
       else await exportQuotePdf(data, issuer);
       if (dirty) await save();
     } catch (e) {
-      showToast(`No se pudo generar el archivo: ${(e as Error).message}`, 'error');
+      showToast(`No se pudo generar el archivo: ${friendlyError(e)}`, 'error');
     } finally {
       setExporting(null);
     }

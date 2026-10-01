@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DocumentSend } from '../types';
 import { MAX_RECIPIENTS, fetchSends, parseRecipients, sendDocumentEmail } from '../lib/email';
+import { friendlyError } from '../lib/errors';
 
 interface Props {
   kind: DocumentSend['kind'];
@@ -54,7 +55,7 @@ export default function SendEmailModal({ kind, title, reportId, quoteId, default
       onSent(sent);
       setStatus('sent');
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e));
       setStatus('idle');
     }
   };

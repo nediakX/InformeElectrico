@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Report } from '../types';
 import type { ExportOptions } from '../lib/export';
+import { friendlyError } from '../lib/errors';
 
 export type ExportAction = 'download' | 'share';
 
@@ -43,7 +44,7 @@ export default function ExportModal({ report, onClose, onExport, onEmail }: Prop
       await onExport(format, options, action);
       setDone(true);
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') setError((e as Error).message || 'No se pudo generar el documento.');
+      if ((e as Error).name !== 'AbortError') setError(friendlyError(e, 'No se pudo generar el documento.'));
     } finally {
       setBusy(null);
     }
