@@ -10,6 +10,7 @@ import { Update, UpdateDetails } from '../types';
 import { Card, FieldGroup, SectionHeader, inputClass } from '../ui';
 import type { ClientRecord } from '../../../lib/clients';
 import { ClientSuggestions, RutKindBadge } from '../../../components/ClientSuggest';
+import { CompanyLookupButton } from '../../../components/CompanyLookup';
 
 // ─── Paso 1: Datos generales ────────────────────────────────────────────────
 
@@ -106,6 +107,15 @@ export default function Step1General({ data, update, updateDetails, reportType, 
             />
             {rutInvalid && <p className="mt-1 text-xs text-warning">El dígito verificador no coincide. Revisa el RUT.</p>}
             {!rutInvalid && <p className="mt-1"><RutKindBadge rut={data.clientRut} /></p>}
+            <CompanyLookupButton
+              rut={data.clientRut}
+              onFill={f => update({
+                client: f.name || data.client,
+                // La obra puede estar en otro lugar que la casa matriz: solo se completa si está vacío.
+                ...(!data.address && f.address ? { address: f.address } : {}),
+                ...(!data.commune && f.commune ? { commune: f.commune, region: f.region } : {}),
+              })}
+            />
           </FieldGroup>
         </div>
         <ClientSuggestions
