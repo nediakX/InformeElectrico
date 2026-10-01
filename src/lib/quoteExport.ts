@@ -54,8 +54,8 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
   const numbered = numberLines(lines);
   const wb = new ExcelJS.Workbook();
   wb.creator = issuer.companyName;
-  wb.company = issuer.companyName;
-  wb.title = `Cotización N° ${data.number}`;
+  // company/title no están en los tipos de exceljs 3, pero se escriben en las propiedades del archivo.
+  Object.assign(wb, { company: issuer.companyName, title: `Cotización N° ${data.number}` });
   wb.created = new Date();
   wb.calcProperties.fullCalcOnLoad = true;
 
@@ -109,13 +109,13 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const sub = qty * price;
     const row = detalle.getRow(r);
     row.values = [item, line.section, line.category, line.description, line.unit, qty, price];
-    row.getCell(8).value = { formula: `F${r}*G${r}`, result: sub };
-    row.getCell(9).value = { formula: `H${r}*${P.gg}`, result: sub * pct.gg };
-    row.getCell(10).value = { formula: `H${r}*${P.cont}`, result: sub * pct.cont };
-    row.getCell(11).value = { formula: `H${r}*${P.util}`, result: sub * pct.util };
+    row.getCell(8).value = { date1904: false, formula: `F${r}*G${r}`, result: sub };
+    row.getCell(9).value = { date1904: false, formula: `H${r}*${P.gg}`, result: sub * pct.gg };
+    row.getCell(10).value = { date1904: false, formula: `H${r}*${P.cont}`, result: sub * pct.cont };
+    row.getCell(11).value = { date1904: false, formula: `H${r}*${P.util}`, result: sub * pct.util };
     const net = sub * (1 + pct.gg + pct.cont + pct.util);
-    row.getCell(12).value = { formula: `SUM(H${r}:K${r})`, result: net };
-    row.getCell(13).value = { formula: `L${r}*(1+${P.iva})`, result: net * (1 + pct.iva) };
+    row.getCell(12).value = { date1904: false, formula: `SUM(H${r}:K${r})`, result: net };
+    row.getCell(13).value = { date1904: false, formula: `L${r}*(1+${P.iva})`, result: net * (1 + pct.iva) };
     row.getCell(14).value = num(line.days) || null;
     [6, 7].forEach(c => { row.getCell(c).font = { color: { argb: INPUT_BLUE } }; });
     [7, 8, 9, 10, 11, 12, 13].forEach(c => { row.getCell(c).numFmt = MONEY; });
@@ -130,7 +130,7 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
   const sumResults: Record<number, number> = { 8: totals.direct, 9: totals.generalExpenses, 10: totals.contingency, 11: totals.profit, 12: totals.net, 13: totals.total };
   [8, 9, 10, 11, 12, 13].forEach(c => {
     const col = String.fromCharCode(64 + c);
-    tr.getCell(c).value = { formula: `SUM(${col}${first}:${col}${last})`, result: sumResults[c] };
+    tr.getCell(c).value = { date1904: false, formula: `SUM(${col}${first}:${col}${last})`, result: sumResults[c] };
     tr.getCell(c).numFmt = MONEY;
   });
   tr.eachCell({ includeEmpty: true }, c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = solid(NAVY); c.border = boxed; });
@@ -150,8 +150,8 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const r = catStart + i;
     const row = analisis.getRow(r);
     row.getCell(1).value = c.category;
-    row.getCell(2).value = { formula: `SUMIF(${D('C')},A${r},${D('H')})`, result: c.total };
-    row.getCell(3).value = { formula: `IFERROR(B${r}/${directRef},0)`, result: c.share };
+    row.getCell(2).value = { date1904: false, formula: `SUMIF(${D('C')},A${r},${D('H')})`, result: c.total };
+    row.getCell(3).value = { date1904: false, formula: `IFERROR(B${r}/${directRef},0)`, result: c.share };
     row.getCell(2).numFmt = MONEY;
     row.getCell(3).numFmt = PCT;
     row.eachCell(cell => { cell.border = boxed; });
@@ -173,8 +173,8 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const r = priceStart + i;
     const row = analisis.getRow(r);
     row.getCell(1).value = label;
-    row.getCell(2).value = { formula, result };
-    row.getCell(3).value = { formula: `IFERROR(B${r}/SUM($B$${priceStart}:$B$${priceStart + priceRows.length - 1}),0)`, result: totals.total ? result / totals.total : 0 };
+    row.getCell(2).value = { date1904: false, formula, result };
+    row.getCell(3).value = { date1904: false, formula: `IFERROR(B${r}/SUM($B$${priceStart}:$B$${priceStart + priceRows.length - 1}),0)`, result: totals.total ? result / totals.total : 0 };
     row.getCell(2).numFmt = MONEY;
     row.getCell(3).numFmt = PCT;
     row.eachCell(cell => { cell.border = boxed; });
@@ -182,7 +182,7 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
   const priceEnd = priceStart + priceRows.length - 1;
   const totalPriceRow = analisis.getRow(priceEnd + 1);
   totalPriceRow.getCell(1).value = 'TOTAL CON IVA';
-  totalPriceRow.getCell(2).value = { formula: `SUM(B${priceStart}:B${priceEnd})`, result: totals.total };
+  totalPriceRow.getCell(2).value = { date1904: false, formula: `SUM(B${priceStart}:B${priceEnd})`, result: totals.total };
   totalPriceRow.getCell(2).numFmt = MONEY;
   totalPriceRow.eachCell(cell => { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = solid(NAVY); });
 
@@ -193,8 +193,8 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const r = secStart + i;
     const row = analisis.getRow(r);
     row.getCell(1).value = s.section;
-    row.getCell(2).value = { formula: `SUMIF(${D('B')},A${r},${D('H')})`, result: s.total };
-    row.getCell(3).value = { formula: `IFERROR(B${r}/${directRef},0)`, result: totals.direct ? s.total / totals.direct : 0 };
+    row.getCell(2).value = { date1904: false, formula: `SUMIF(${D('B')},A${r},${D('H')})`, result: s.total };
+    row.getCell(3).value = { date1904: false, formula: `IFERROR(B${r}/${directRef},0)`, result: totals.direct ? s.total / totals.direct : 0 };
     row.getCell(2).numFmt = MONEY;
     row.getCell(3).numFmt = PCT;
     row.eachCell(cell => { cell.border = boxed; });
@@ -214,9 +214,9 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const r = topStart + i;
     cumulative += x.total;
     const row = analisis.getRow(r);
-    row.getCell(1).value = { formula: `LEFT('Detalle'!$A$${x.row}&" "&'Detalle'!$D$${x.row},60)`, result: `${numbered[x.row - first]?.item ?? ''} ${x.line.description}`.slice(0, 60) };
-    row.getCell(2).value = { formula: `'Detalle'!$H$${x.row}`, result: x.total };
-    row.getCell(3).value = { formula: `IFERROR(SUM($B$${topStart}:B${r})/${directRef},0)`, result: totals.direct ? cumulative / totals.direct : 0 };
+    row.getCell(1).value = { date1904: false, formula: `LEFT('Detalle'!$A$${x.row}&" "&'Detalle'!$D$${x.row},60)`, result: `${numbered[x.row - first]?.item ?? ''} ${x.line.description}`.slice(0, 60) };
+    row.getCell(2).value = { date1904: false, formula: `'Detalle'!$H$${x.row}`, result: x.total };
+    row.getCell(3).value = { date1904: false, formula: `IFERROR(SUM($B$${topStart}:B${r})/${directRef},0)`, result: totals.direct ? cumulative / totals.direct : 0 };
     row.getCell(2).numFmt = MONEY;
     row.getCell(3).numFmt = PCT;
     row.eachCell(cell => { cell.border = boxed; });
@@ -230,9 +230,9 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const net = totals.net * s.factor;
     const row = analisis.getRow(r);
     row.getCell(1).value = `${s.name} (×${s.factor.toFixed(2).replace('.', ',')})`;
-    row.getCell(2).value = { formula: `'Detalle'!$L$${totalRow}*'Parámetros'!$B$${8 + i}`, result: net };
-    row.getCell(3).value = { formula: `B${r}*${P.iva}`, result: net * pct.iva };
-    row.getCell(5).value = { formula: `B${r}+C${r}`, result: net * (1 + pct.iva) };
+    row.getCell(2).value = { date1904: false, formula: `'Detalle'!$L$${totalRow}*'Parámetros'!$B$${8 + i}`, result: net };
+    row.getCell(3).value = { date1904: false, formula: `B${r}*${P.iva}`, result: net * pct.iva };
+    row.getCell(5).value = { date1904: false, formula: `B${r}+C${r}`, result: net * (1 + pct.iva) };
     [2, 3, 5].forEach(c => { row.getCell(c).numFmt = MONEY; });
     row.eachCell(cell => { cell.border = boxed; });
   });
@@ -288,8 +288,8 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     const r = sumStart + 1 + i;
     const row = resumen.getRow(r);
     row.getCell(1).value = label;
-    row.getCell(2).value = { formula, result };
-    row.getCell(3).value = { formula: `IFERROR(B${r}/${totalCell},0)`, result: totals.total ? result / totals.total : 0 };
+    row.getCell(2).value = { date1904: false, formula, result };
+    row.getCell(3).value = { date1904: false, formula: `IFERROR(B${r}/${totalCell},0)`, result: totals.total ? result / totals.total : 0 };
     row.getCell(2).numFmt = MONEY;
     row.getCell(3).numFmt = PCT;
     row.eachCell(cell => { cell.border = boxed; if (strong) { cell.font = { bold: true }; cell.fill = solid(SURFACE); } });
