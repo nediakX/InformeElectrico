@@ -19,6 +19,7 @@ import { buildIssuer } from './lib/company';
 import { deleteQuote, fetchQuotes, quotesStoredLocally } from './lib/quotes';
 import { clearLocalDrafts, useIdleTimeout } from './lib/security';
 import { buildClientDirectory } from './lib/clients';
+import SendEmailModal from './components/SendEmailModal';
 
 type View = 'login' | 'reset' | 'dashboard' | 'template' | 'project' | 'quote' | 'wizard' | 'profile';
 
@@ -45,6 +46,9 @@ export default function App() {
   const [exportingReportId, setExportingReportId] = useState<string | null>(null);
   const [quotingReportId, setQuotingReportId] = useState<string | null>(null);
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
+  // Cambia solo al ABRIR una cotización; guardarla no debe recrear el formulario (cerraría el envío por correo).
+  const [quoteFormKey, setQuoteFormKey] = useState(0);
+  const [emailing, setEmailing] = useState<{ reportId: string; format: 'pdf' | 'docx'; options: ExportOptions } | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   // Id del borrador en curso (informe nuevo que ya se guardó al menos una vez)
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -316,6 +320,7 @@ export default function App() {
     if (!project) return;
     setQuotingReportId(project.id);
     setEditingQuoteId(quoteId ?? quotes.find(q => q.reportId === project!.id)?.id ?? null);
+    setQuoteFormKey(k => k + 1);
     setSelectedTemplate(project.type);
     setView('quote');
   };
@@ -362,6 +367,7 @@ export default function App() {
   // Directorio de clientes de esta cuenta (solo datos propios ya registrados).
   const clientDirectory = useMemo(() => buildClientDirectory(reports, quotes), [reports, quotes]);
 
+  const emailingReport = emailing ? reports.find(r => r.id === emailing.reportId) : undefined;
   const exportingReport = exportingReportId ? reports.find(r => r.id === exportingReportId) : null;
   const quotingReport = quotingReportId ? reports.find(r => r.id === quotingReportId) : undefined;
 
@@ -439,7 +445,7 @@ export default function App() {
 
       {view === 'quote' && quotingReport && user && (
         <QuoteFormView
-          key={`${quotingReport.id}-${editingQuoteId ?? 'nueva'}`}
+          key={`${quotingReport.id}-${quoteFormKey}`}
           report={quotingReport}
           user={user}
           issuer={buildIssuer(user, company)}
@@ -489,6 +495,25 @@ export default function App() {
           report={exportingReport}
           onClose={() => setExportingReportId(null)}
           onExport={(format, options, action) => handleExport(exportingReport, format, options, action)}
+          onEmail={(format, options) => { setEmailing({ reportId: exportingReport.id, format, options }); setExportingReportId(null); }}
+        />
+      )}
+
+      {emailingReport && emailing && (
+        <SendEmailModal
+          kind="informe"
+          title={emailingReport.projectName || 'Informe eléctrico'}
+          reportId={emailingReport.id}
+          defaultTo={quotes.find(q => q.reportId === emailingReport.id && q.data.client.email)?.data.client.email ?? ''}
+          defaultSubject={`Informe técnico – ${emailingReport.projectName || 'Instalación eléctrica'}`}
+          defaultMessage={`Estimado(a) ${emailingReport.client || 'cliente'}:\n\nAdjuntamos el informe técnico de la instalación eléctrica ubicada en ${[emailingReport.address, emailingReport.commune].filter(Boolean).join(', ') || 'la dirección indicada'}.\n\nQuedamos atentos a cualquier consulta.\n\nSaludos cordiales,`}
+          formats={emailing.format === 'docx' ? [{ id: 'docx', label: 'Word' }, { id: 'pdf', label: 'PDF' }] : [{ id: 'pdf', label: 'PDF' }, { id: 'docx', label: 'Word' }]}
+          buildFile={async format => {
+            const { buildReportFile } = await import('./lib/export');
+            return buildReportFile(emailingReport, buildIssuer(user, company), format as 'pdf' | 'docx', emailing.options);
+          }}
+          onSent={() => showToast('Informe enviado por correo.', 'success')}
+          onClose={() => setEmailing(null)}
         />
       )}
 

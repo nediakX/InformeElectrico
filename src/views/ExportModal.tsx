@@ -8,6 +8,8 @@ interface Props {
   report: Report;
   onClose: () => void;
   onExport: (format: 'pdf' | 'docx', options: ExportOptions, action: ExportAction) => Promise<void>;
+  /** Abre el envío por correo con el formato y opciones elegidos. */
+  onEmail?: (format: 'pdf' | 'docx', options: ExportOptions) => void;
 }
 
 const canShareFiles = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function';
@@ -16,7 +18,7 @@ function slug(text: string) {
   return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) || 'proyecto';
 }
 
-export default function ExportModal({ report, onClose, onExport }: Props) {
+export default function ExportModal({ report, onClose, onExport, onEmail }: Props) {
   const [format, setFormat] = useState<'pdf' | 'docx'>('pdf');
   const nextVersion = `1.${report.exportHistory.length}`;
   const [options, setOptions] = useState<ExportOptions>({
@@ -121,6 +123,11 @@ export default function ExportModal({ report, onClose, onExport }: Props) {
                   </button>
                 )}
               </div>
+              {onEmail && (
+                <button onClick={() => onEmail(format, options)} disabled={Boolean(busy)} className="w-full py-2.5 border border-primary/20 bg-primary-surface rounded-xl text-primary text-sm font-semibold hover:border-primary/40 disabled:opacity-60">
+                  ✉ Enviar por correo al cliente
+                </button>
+              )}
               <p className="text-[11px] text-slate-400">Las imágenes se incluyen con su proporción original. Revisa conclusiones y firmas en el último paso del informe antes de exportar.</p>
             </>
           )}
