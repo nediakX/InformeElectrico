@@ -32,8 +32,9 @@ export function rutKind(rut: string): RutKind | null {
   return body >= 50_000_000 ? 'empresa' : 'persona';
 }
 
+/** Sin tildes, mayúsculas ni puntuación: "Fábrica de Hornos Ltda." = "fabrica de hornos ltda". */
 const normalizeName = (name: string) =>
-  name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
 
 const keyOf = (name: string, rut: string) => (isValidRut(rut) ? `rut:${cleanRut(rut)}` : `nombre:${normalizeName(name)}`);
 
@@ -64,8 +65,12 @@ export function buildClientDirectory(reports: Report[], quotes: Quote[]): Client
   const keyByName = new Map<string, string>();
   for (const e of entries) {
     const nameKey = normalizeName(e.name);
-    const key = isValidRut(e.rut) ? keyOf(e.name, e.rut) : keyByName.get(nameKey) ?? keyOf(e.name, e.rut);
-    if (!keyByName.has(nameKey)) keyByName.set(nameKey, key);
+    const known = keyByName.get(nameKey);
+    let key: string;
+    if (!isValidRut(e.rut)) key = known ?? keyOf(e.name, e.rut);
+    else if (known && !map.get(known)?.rut) key = known; // el registro más reciente no tenía RUT: se le agrega este
+    else key = keyOf(e.name, e.rut);
+    if (!known) keyByName.set(nameKey, key);
     const current = map.get(key);
     if (!current) {
       map.set(key, {
