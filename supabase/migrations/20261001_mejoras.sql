@@ -5,7 +5,9 @@
 -- con ella todo queda sincronizado en la nube y protegido con RLS.
 -- ============================================================================
 
--- 1) Informes: nivel de tensión y datos técnicos adicionales ------------------
+-- 1) Informes: objetivo, alcance, nivel de tensión y datos técnicos -----------
+alter table public.reports add column if not exists objective text;
+alter table public.reports add column if not exists scope text;
 alter table public.reports add column if not exists voltage_level text;
 alter table public.reports add column if not exists details jsonb not null default '{}'::jsonb;
 

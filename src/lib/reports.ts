@@ -40,49 +40,54 @@ interface ReportRow {
 }
 
 // ─── Compatibilidad con bases de datos sin la migración aplicada ────────────
-// Si las columnas `details`/`voltage_level` todavía no existen, se guardan en
-// este dispositivo para no perder datos y se reintenta la escritura sin ellas.
+// Si la tabla no tiene alguna columna (por ejemplo objective, scope, details o
+// voltage_level), la escritura se reintenta sin ella y su valor se guarda en
+// este dispositivo para no perder datos. Al aplicar
+// supabase/migrations/20261001_mejoras.sql todo pasa a guardarse en la nube.
 
-let extendedColumnsAvailable = true;
+const missingColumns = new Set<string>();
 const LOCAL_DETAILS_PREFIX = 'infoelec-details-';
 
-function readLocalExtras(id: string): { details?: ReportDetails; voltageLevel?: VoltageLevel } {
+type LocalExtras = Record<string, unknown>;
+
+function readLocalExtras(id: string): LocalExtras {
   try {
-    return JSON.parse(localStorage.getItem(LOCAL_DETAILS_PREFIX + id) || '{}');
+    const raw = JSON.parse(localStorage.getItem(LOCAL_DETAILS_PREFIX + id) || '{}') as LocalExtras;
+    // Formato anterior: { details, voltageLevel }
+    if ('voltageLevel' in raw && !('voltage_level' in raw)) raw.voltage_level = raw.voltageLevel;
+    return raw;
   } catch {
     return {};
   }
 }
 
-function writeLocalExtras(id: string, patch: Partial<Report>) {
-  if (patch.details === undefined && patch.voltageLevel === undefined) return;
+function writeLocalExtras(id: string, values: LocalExtras) {
+  if (!Object.keys(values).length) return;
   try {
-    const current = readLocalExtras(id);
-    localStorage.setItem(LOCAL_DETAILS_PREFIX + id, JSON.stringify({
-      ...current,
-      ...(patch.details !== undefined && { details: patch.details }),
-      ...(patch.voltageLevel !== undefined && { voltageLevel: patch.voltageLevel }),
-    }));
+    localStorage.setItem(LOCAL_DETAILS_PREFIX + id, JSON.stringify({ ...readLocalExtras(id), ...values }));
   } catch {
     // Almacenamiento lleno o bloqueado: no hay más que hacer.
   }
 }
 
-function isMissingColumnError(error: { code?: string; message?: string }): boolean {
-  const m = (error.message ?? '').toLowerCase();
-  return error.code === 'PGRST204' || error.code === '42703' || (m.includes('column') && (m.includes('details') || m.includes('voltage_level')));
+/** Extrae el nombre de la columna inexistente del mensaje de PostgREST/Postgres. */
+function missingColumnFrom(error: { code?: string; message?: string }): string | null {
+  const message = error.message ?? '';
+  const match = /'([a-z0-9_]+)' column/i.exec(message) ?? /column\s+(?:[a-z0-9_]+\.)?"?([a-z0-9_]+)"?\s+does not exist/i.exec(message);
+  return match ? match[1] : null;
 }
 
 export function rowToReport(row: ReportRow): Report {
   const photos = (row.photos ?? []).filter(photo => !photo.url.includes('picsum.photos'));
-  const local = row.details === undefined ? readLocalExtras(row.id) : {};
+  const local = readLocalExtras(row.id);
+  const pick = <K extends keyof ReportRow>(col: K) => (row[col] !== undefined ? row[col] : (local[col as string] as ReportRow[K] | undefined));
   return {
     id: row.id,
     type: row.type,
     status: row.status,
     projectName: row.project_name ?? '',
-    objective: row.objective ?? undefined,
-    scope: row.scope ?? undefined,
+    objective: pick('objective') ?? undefined,
+    scope: pick('scope') ?? undefined,
     address: row.address ?? '',
     commune: row.commune ?? '',
     region: row.region ?? '',
@@ -91,7 +96,7 @@ export function rowToReport(row: ReportRow): Report {
     client: row.client ?? '',
     clientRut: row.client_rut ?? '',
     installationType: row.installation_type ?? '',
-    voltageLevel: row.voltage_level ?? local.voltageLevel ?? undefined,
+    voltageLevel: pick('voltage_level') ?? undefined,
     date: row.report_date ?? '',
     norms: row.norms ?? [],
     instruments: row.instruments ?? [],
@@ -108,7 +113,7 @@ export function rowToReport(row: ReportRow): Report {
     lastSaved: row.updated_at,
     exportHistory: row.export_history ?? [],
     wizardStep: row.wizard_step ?? 1,
-    details: row.details ?? local.details ?? {},
+    details: pick('details') ?? {},
   };
 }
 
@@ -143,26 +148,29 @@ function reportToRow(r: Partial<Report>): Record<string, unknown> {
   if (r.coverPhotoUrl !== undefined) row.cover_photo_url = r.coverPhotoUrl || null;
   if (r.exportHistory !== undefined) row.export_history = r.exportHistory;
   if (r.wizardStep !== undefined) row.wizard_step = r.wizardStep;
-  if (extendedColumnsAvailable) {
-    if (r.voltageLevel !== undefined) row.voltage_level = r.voltageLevel || null;
-    if (r.details !== undefined) row.details = r.details;
-  }
+  if (r.voltageLevel !== undefined) row.voltage_level = r.voltageLevel || null;
+  if (r.details !== undefined) row.details = r.details;
   return row;
 }
 
 type WriteResult = PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
 
-/** Ejecuta la escritura y, si faltan las columnas nuevas, reintenta sin ellas. */
+/** Ejecuta la escritura; si falta alguna columna, la omite, reintenta y guarda ese valor localmente. */
 async function writeWithFallback(write: (row: Record<string, unknown>) => WriteResult, patch: Partial<Report>): Promise<ReportRow> {
-  let { data, error } = await write(reportToRow(patch));
-  if (error && extendedColumnsAvailable && isMissingColumnError(error)) {
-    extendedColumnsAvailable = false;
-    console.warn('[InfoElec] Faltan las columnas details/voltage_level en "reports". Aplica supabase/migrations/20261001_mejoras.sql; mientras tanto se guardan en este dispositivo.');
-    ({ data, error } = await write(reportToRow(patch)));
+  const full = reportToRow(patch);
+  const withoutMissing = () => Object.fromEntries(Object.entries(full).filter(([col]) => !missingColumns.has(col)));
+  let { data, error } = await write(withoutMissing());
+  // Una columna por intento: PostgREST informa solo la primera que no encuentra.
+  for (let attempt = 0; error && attempt < 10; attempt += 1) {
+    const column = missingColumnFrom(error);
+    if (!column || missingColumns.has(column) || !(column in full)) break;
+    missingColumns.add(column);
+    console.warn(`[InfoElec] La tabla "reports" no tiene la columna "${column}". Aplica supabase/migrations/20261001_mejoras.sql; mientras tanto ese dato se guarda en este dispositivo.`);
+    ({ data, error } = await write(withoutMissing()));
   }
   if (error) throw error;
   const row = data as ReportRow;
-  if (!extendedColumnsAvailable) writeLocalExtras(row.id, patch);
+  writeLocalExtras(row.id, Object.fromEntries(Object.entries(full).filter(([col]) => missingColumns.has(col))));
   return row;
 }
 
