@@ -7,6 +7,7 @@ import { alertField } from './helpers';
 import { Update, UpdateDetails } from './types';
 import useWizardDraft from './useWizardDraft';
 import Step1General from './steps/Step1General';
+import type { ClientRecord } from '../../lib/clients';
 import Step2Norms from './steps/Step2Norms';
 import Step3Inspection from './steps/Step3Inspection';
 import Step4Works from './steps/Step4Works';
@@ -20,13 +21,14 @@ interface Props {
   user: UserProfile;
   initialData?: Partial<WizardData>;
   profileInstruments: Instrument[];
+  clients: ClientRecord[];
   offlineDraftKey?: string;
   onSaveDraft: (data: WizardData, step: number) => Promise<boolean>;
   onFinish: (data: WizardData) => void;
   onBack: () => void;
 }
 
-export default function WizardView({ reportType, user, initialData, profileInstruments, offlineDraftKey, onSaveDraft, onFinish, onBack }: Props) {
+export default function WizardView({ reportType, user, initialData, profileInstruments, clients, offlineDraftKey, onSaveDraft, onFinish, onBack }: Props) {
   const storageKey = offlineDraftKey ? `infoelec-wizard-${offlineDraftKey}` : null;
   const [step, setStep] = useState<number>(() => loadInitialStep(storageKey, reportType));
   const [data, setData] = useState<WizardData>(() => buildInitialData(storageKey, reportType, profileInstruments, initialData));
@@ -57,12 +59,12 @@ export default function WizardView({ reportType, user, initialData, profileInstr
   const getStepContent = () => {
     const common = { data, update, updateDetails };
     if (reportType === 'imagenes') {
-      if (step === 1) return <Step1General {...common} reportType={reportType} offline={isOffline} />;
+      if (step === 1) return <Step1General {...common} reportType={reportType} offline={isOffline} clients={clients} />;
       if (step === 2) return <StepPhotos {...common} userId={user.id} />;
       return <StepReview {...common} reportType={reportType} user={user} onGoToStep={goTo} stepTitles={stepTitles} />;
     }
     const map: Record<string, React.ReactNode> = {
-      'Datos generales': <Step1General {...common} reportType={reportType} offline={isOffline} />,
+      'Datos generales': <Step1General {...common} reportType={reportType} offline={isOffline} clients={clients} />,
       'Normas e instrumentos': <Step2Norms {...common} reportType={reportType} />,
       'Inspección inicial': <Step3Inspection {...common} userId={user.id} reportType={reportType} />,
       'Observaciones': <Step3Inspection {...common} userId={user.id} reportType={reportType} />,

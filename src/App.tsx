@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { saveAs } from 'file-saver';
 import { Instrument, Quote, Report, ReportStatus, ReportType, UserProfile, WizardData } from './types';
 import LoginView from './views/LoginView';
@@ -18,6 +18,7 @@ import type { ExportOptions } from './lib/export';
 import { buildIssuer } from './lib/company';
 import { deleteQuote, fetchQuotes, quotesStoredLocally } from './lib/quotes';
 import { clearLocalDrafts, useIdleTimeout } from './lib/security';
+import { buildClientDirectory } from './lib/clients';
 
 type View = 'login' | 'reset' | 'dashboard' | 'template' | 'project' | 'quote' | 'wizard' | 'profile';
 
@@ -358,6 +359,9 @@ export default function App() {
     }
   };
 
+  // Directorio de clientes de esta cuenta (solo datos propios ya registrados).
+  const clientDirectory = useMemo(() => buildClientDirectory(reports, quotes), [reports, quotes]);
+
   const exportingReport = exportingReportId ? reports.find(r => r.id === exportingReportId) : null;
   const quotingReport = quotingReportId ? reports.find(r => r.id === quotingReportId) : undefined;
 
@@ -441,6 +445,7 @@ export default function App() {
           issuer={buildIssuer(user, company)}
           quote={quotes.find(q => q.id === editingQuoteId) ?? null}
           allQuotes={quotes}
+          clients={clientDirectory}
           showToast={showToast}
           onSaved={saved => {
             setQuotes(qs => [saved, ...qs.filter(q => q.id !== saved.id)]);
@@ -456,6 +461,7 @@ export default function App() {
           user={user}
           initialData={wizardInitialData}
           profileInstruments={profileInstruments}
+          clients={clientDirectory}
           offlineDraftKey={`${user.id}-${editingReportId ?? draftId ?? `nuevo-${selectedTemplate}`}`}
           onSaveDraft={handleSaveDraft}
           onFinish={handleFinishWizard}

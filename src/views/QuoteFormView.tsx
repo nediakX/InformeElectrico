@@ -7,6 +7,8 @@ import {
 import { CATEGORICAL } from '../lib/palette';
 import { Issuer } from '../lib/company';
 import { formatRut, isValidRut } from '../lib/security';
+import type { ClientRecord } from '../lib/clients';
+import { ClientSuggestions, RutKindBadge } from '../components/ClientSuggest';
 
 interface Props {
   report: Report;
@@ -14,6 +16,7 @@ interface Props {
   issuer: Issuer;
   quote: Quote | null;
   allQuotes: Quote[];
+  clients: ClientRecord[];
   showToast: (msg: string, type?: 'success' | 'info' | 'error' | 'warning') => void;
   onSaved: (quote: Quote) => void;
   onBack: () => void;
@@ -31,7 +34,7 @@ const cellInput = 'w-full rounded-lg border border-slate-200 bg-white px-2 py-1.
 
 const defaultsKey = (userId: string) => `infoelec-quote-defaults-${userId}`;
 
-export default function QuoteFormView({ report, user, issuer, quote, allQuotes, showToast, onSaved, onBack }: Props) {
+export default function QuoteFormView({ report, user, issuer, quote, allQuotes, clients, showToast, onSaved, onBack }: Props) {
   const draftKey = `infoelec-quote-${report.id}-${quote?.id ?? 'nueva'}`;
   const [data, setData] = useState<QuoteData>(() => {
     try {
@@ -195,12 +198,27 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
               <Field label="RUT">
                 <input className={`${input} ${rutInvalid ? 'border-warning' : ''}`} value={data.client.rut} maxLength={12} onChange={e => patchClient({ rut: e.target.value })} onBlur={() => data.client.rut && patchClient({ rut: formatRut(data.client.rut) })} placeholder="76.123.456-7" />
                 {rutInvalid && <p className="mt-1 text-xs text-warning">RUT inválido.</p>}
+                {!rutInvalid && <p className="mt-1"><RutKindBadge rut={data.client.rut} /></p>}
               </Field>
               <Field label="Contacto"><input className={input} value={data.client.contact} onChange={e => patchClient({ contact: e.target.value })} placeholder="Nombre de quien recibe" /></Field>
               <Field label="Correo"><input type="email" className={input} value={data.client.email} onChange={e => patchClient({ email: e.target.value })} placeholder="contacto@cliente.cl" /></Field>
               <Field label="Teléfono"><input className={input} value={data.client.phone} onChange={e => patchClient({ phone: e.target.value })} placeholder="+56 9..." /></Field>
               <Field label="Dirección de la obra"><input className={input} value={data.client.address} onChange={e => patchClient({ address: e.target.value })} /></Field>
             </div>
+            <ClientSuggestions
+              directory={clients}
+              name={data.client.name}
+              rut={data.client.rut}
+              onPick={c => patchClient({
+                name: c.name,
+                rut: c.rut,
+                contact: c.contact || data.client.contact,
+                email: c.email || data.client.email,
+                phone: c.phone || data.client.phone,
+                address: data.client.address || [c.address, c.commune, c.region].filter(Boolean).join(', '),
+              })}
+            />
+          
           </Section>
 
           <Section title="Alcances de la cotización" hint="Qué incluye la propuesta. Una línea por punto.">

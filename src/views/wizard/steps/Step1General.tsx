@@ -8,10 +8,12 @@ import { INSTALLATION_TYPES, SUPPLY_TYPES, VOLTAGE_LEVELS } from '../constants';
 import { FIELD_ERROR_EVENT } from '../helpers';
 import { Update, UpdateDetails } from '../types';
 import { Card, FieldGroup, SectionHeader, inputClass } from '../ui';
+import type { ClientRecord } from '../../../lib/clients';
+import { ClientSuggestions, RutKindBadge } from '../../../components/ClientSuggest';
 
 // ─── Paso 1: Datos generales ────────────────────────────────────────────────
 
-export default function Step1General({ data, update, updateDetails, reportType, offline }: { data: WizardData; update: Update; updateDetails: UpdateDetails; reportType: ReportType; offline: boolean }) {
+export default function Step1General({ data, update, updateDetails, reportType, offline, clients = [] }: { data: WizardData; update: Update; updateDetails: UpdateDetails; reportType: ReportType; offline: boolean; clients?: ClientRecord[] }) {
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
   const [nameError, setNameError] = useState('');
@@ -103,8 +105,21 @@ export default function Step1General({ data, update, updateDetails, reportType, 
               className={`${inputClass} ${rutInvalid ? 'border-warning' : ''}`}
             />
             {rutInvalid && <p className="mt-1 text-xs text-warning">El dígito verificador no coincide. Revisa el RUT.</p>}
+            {!rutInvalid && <p className="mt-1"><RutKindBadge rut={data.clientRut} /></p>}
           </FieldGroup>
         </div>
+        <ClientSuggestions
+          directory={clients}
+          name={data.client}
+          rut={data.clientRut}
+          onPick={c => update({
+            client: c.name,
+            clientRut: c.rut,
+            // La dirección de la obra solo se completa si aún está vacía: cada obra puede estar en otro lugar.
+            ...(!data.address && c.address ? { address: c.address } : {}),
+            ...(!data.commune && c.commune ? { commune: c.commune, region: c.region || data.region } : {}),
+          })}
+        />
       </Card>
 
       {reportType !== 'imagenes' && (
