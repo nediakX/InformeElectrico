@@ -9,6 +9,7 @@ import { Issuer } from '../lib/company';
 import { formatRut, isValidRut } from '../lib/security';
 import type { ClientRecord } from '../lib/clients';
 import { ClientSuggestions, RutKindBadge } from '../components/ClientSuggest';
+import { CompanyLookupButton } from '../components/CompanyLookup';
 
 interface Props {
   report: Report;
@@ -199,6 +200,13 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
                 <input className={`${input} ${rutInvalid ? 'border-warning' : ''}`} value={data.client.rut} maxLength={12} onChange={e => patchClient({ rut: e.target.value })} onBlur={() => data.client.rut && patchClient({ rut: formatRut(data.client.rut) })} placeholder="76.123.456-7" />
                 {rutInvalid && <p className="mt-1 text-xs text-warning">RUT inválido.</p>}
                 {!rutInvalid && <p className="mt-1"><RutKindBadge rut={data.client.rut} /></p>}
+                <CompanyLookupButton
+                  rut={data.client.rut}
+                  onFill={f => patchClient({
+                    name: f.name || data.client.name,
+                    address: data.client.address || [f.address, f.commune, f.region].filter(Boolean).join(', '),
+                  })}
+                />
               </Field>
               <Field label="Contacto"><input className={input} value={data.client.contact} onChange={e => patchClient({ contact: e.target.value })} placeholder="Nombre de quien recibe" /></Field>
               <Field label="Correo"><input type="email" className={input} value={data.client.email} onChange={e => patchClient({ email: e.target.value })} placeholder="contacto@cliente.cl" /></Field>
