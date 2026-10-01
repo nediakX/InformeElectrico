@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Quote, QuoteCategory, QuoteData, QuoteLine, QuoteStatus, Report, UserProfile } from '../types';
 import {
   LINE_CATALOG, QUOTE_CATEGORIES, QUOTE_UNITS, SCENARIOS, amountInWords, clp, computeQuote, defaultQuoteData,
@@ -85,6 +85,18 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
   const lastSection = data.lines[data.lines.length - 1]?.section ?? '1.0 Suministro e instalación';
   const addLine = (p: Partial<QuoteLine> = {}) => setData(d => ({ ...d, lines: [...d.lines, newQuoteLine({ section: lastSection, ...p })] }));
   const sections = Array.from(new Set(data.lines.map(l => l.section.trim()).filter(Boolean)));
+  // Partidas agrupadas por sección, en el orden en que aparecen (igual que al exportar).
+  const groups = useMemo(() => {
+    const map = new Map<string, QuoteLine[]>();
+    data.lines.forEach(line => {
+      const name = line.section.trim();
+      map.set(name, [...(map.get(name) ?? []), line]);
+    });
+    // La key usa el id de la primera partida: así el input de nombre no pierde el foco al renombrar.
+    return [...map.entries()].map(([name, lines]) => ({ key: lines[0].id, name, lines, total: lines.reduce((sum, l) => sum + lineTotal(l), 0) }));
+  }, [data.lines]);
+  const renameSection = (from: string, to: string) =>
+    setData(d => ({ ...d, lines: d.lines.map(l => (l.section.trim() === from ? { ...l, section: to } : l)) }));
 
   const importFromReport = () => {
     const imported = linesFromReport(report).filter(l => !data.lines.some(x => x.description === l.description));
@@ -195,7 +207,7 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
             <ListEditor items={data.scope} onChange={scope => patch({ scope })} placeholder="Agregar alcance…" />
           </Section>
 
-          <Section title="Cuadro de precios" hint="Agrupa por sección (1.0, 2.0…). La numeración de ítems se genera sola al exportar.">
+          <Section title="Cuadro de precios" hint="Partidas agrupadas por sección. Escribe la descripción completa: así aparecerá en el Excel y el PDF.">
             <div className="mb-3 flex flex-wrap gap-2">
               <button type="button" onClick={importFromReport} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-primary-dark hover:bg-accent-dark">⚡ Importar desde el informe</button>
               <button type="button" onClick={() => setShowCatalog(v => !v)} aria-expanded={showCatalog} className="rounded-lg border border-primary/20 bg-primary-surface px-3 py-1.5 text-xs font-semibold text-primary">Partidas frecuentes</button>
@@ -214,47 +226,92 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
               </div>
             )}
 
-            <datalist id="quote-sections">{sections.map(s => <option key={s} value={s} />)}</datalist>
-            <div className="overflow-x-auto -mx-1">
-              <table className="w-full min-w-[880px] text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-left text-[11px] uppercase tracking-wide text-slate-500">
-                    <th className="pb-2 pr-2 w-40">Sección</th><th className="pb-2 pr-2 w-28">Categoría</th><th className="pb-2 pr-2">Descripción</th>
-                    <th className="pb-2 pr-2 w-20">Unidad</th><th className="pb-2 pr-2 w-16">Cant.</th><th className="pb-2 pr-2 w-24">P. unitario</th>
-                    <th className="pb-2 pr-2 w-14">Días</th><th className="pb-2 pr-2 w-24 text-right">Total</th><th className="w-14" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.lines.map(line => (
-                    <tr key={line.id} className="border-b border-slate-100 align-top">
-                      <td className="py-1.5 pr-2"><input list="quote-sections" className={cellInput} value={line.section} onChange={e => updateLine(line.id, { section: e.target.value })} aria-label="Sección" /></td>
-                      <td className="py-1.5 pr-2">
-                        <select className={cellInput} value={line.category} onChange={e => updateLine(line.id, { category: e.target.value as QuoteCategory })} aria-label="Categoría">
-                          {QUOTE_CATEGORIES.map(c => <option key={c}>{c}</option>)}
-                        </select>
-                      </td>
-                      <td className="py-1.5 pr-2"><textarea rows={1} className={`${cellInput} resize-y`} value={line.description} onChange={e => updateLine(line.id, { description: e.target.value })} placeholder="Material, equipo o servicio" aria-label="Descripción" /></td>
-                      <td className="py-1.5 pr-2">
-                        <select className={cellInput} value={line.unit} onChange={e => updateLine(line.id, { unit: e.target.value })} aria-label="Unidad">
-                          {!QUOTE_UNITS.includes(line.unit) && <option>{line.unit}</option>}
-                          {QUOTE_UNITS.map(u => <option key={u}>{u}</option>)}
-                        </select>
-                      </td>
-                      <td className="py-1.5 pr-2"><input className={`${cellInput} text-right`} inputMode="decimal" value={line.quantity} onChange={e => updateLine(line.id, { quantity: e.target.value })} aria-label="Cantidad" /></td>
-                      <td className="py-1.5 pr-2"><input className={`${cellInput} text-right ${!num(line.unitPrice) ? 'border-warning/60 bg-warning-surface/40' : ''}`} inputMode="numeric" value={line.unitPrice} onChange={e => updateLine(line.id, { unitPrice: e.target.value })} placeholder="$0" aria-label="Precio unitario" /></td>
-                      <td className="py-1.5 pr-2"><input className={`${cellInput} text-right`} inputMode="numeric" value={line.days} onChange={e => updateLine(line.id, { days: e.target.value.replace(/[^\d]/g, '') })} aria-label="Plazo en días" /></td>
-                      <td className="py-2.5 pr-2 text-right font-mono font-semibold text-slate-700">{clp(lineTotal(line))}</td>
-                      <td className="py-1.5 whitespace-nowrap">
-                        <button type="button" onClick={() => duplicateLine(line)} aria-label="Duplicar partida" className="p-1 text-slate-300 hover:text-primary">⧉</button>
-                        <button type="button" onClick={() => removeLine(line.id)} aria-label="Eliminar partida" className="p-1 text-slate-300 hover:text-danger">✕</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="space-y-5">
+              {groups.map((group, gi) => (
+                <div key={group.key} className="overflow-hidden rounded-xl border border-slate-200">
+                  {/* Cabecera de sección */}
+                  <div className="flex flex-wrap items-center gap-2 bg-primary-surface px-3 py-2.5">
+                    <span className="flex h-6 min-w-6 items-center justify-center rounded-md bg-primary px-1.5 text-[11px] font-bold text-white">{gi + 1}</span>
+                    <input
+                      value={group.name}
+                      onChange={e => renameSection(group.name, e.target.value)}
+                      aria-label={`Nombre de la sección ${gi + 1}`}
+                      placeholder="Nombre de la sección"
+                      className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-bold text-primary outline-none hover:border-primary/20 focus:border-primary/40 focus:bg-white sm:basis-auto"
+                    />
+                    <span className="ml-8 text-xs text-slate-500 sm:ml-0">{group.lines.length} partida{group.lines.length === 1 ? '' : 's'}</span>
+                    <span className="ml-auto font-mono text-sm font-bold text-primary sm:ml-0">{clp(group.total)}</span>
+                  </div>
+
+                  <ul className="divide-y divide-slate-100">
+                    {group.lines.map((line, li) => {
+                      const missingPrice = !num(line.unitPrice);
+                      return (
+                        <li key={line.id} className={`px-3 py-3 ${missingPrice ? 'bg-warning-surface/30' : 'bg-white'}`}>
+                          <div className="flex items-start gap-2">
+                            <span className="mt-2 w-7 shrink-0 font-mono text-[11px] font-bold text-slate-400 sm:w-9 sm:text-xs">{gi + 1}.{li + 1}</span>
+                            <AutoTextarea
+                              value={line.description}
+                              onChange={value => updateLine(line.id, { description: value })}
+                              placeholder="Describe el material, equipo o servicio…"
+                              aria-label={`Descripción de la partida ${gi + 1}.${li + 1}`}
+                              className="min-w-0 flex-1 resize-none overflow-hidden rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm leading-relaxed text-slate-800 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10"
+                            />
+                            <div className="flex shrink-0 flex-col gap-1">
+                              <button type="button" onClick={() => duplicateLine(line)} title="Duplicar partida" aria-label="Duplicar partida" className="rounded-md p-1.5 text-slate-400 hover:bg-primary-surface hover:text-primary">⧉</button>
+                              <button type="button" onClick={() => removeLine(line.id)} title="Eliminar partida" aria-label="Eliminar partida" className="rounded-md p-1.5 text-slate-400 hover:bg-danger-surface hover:text-danger">✕</button>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:pl-11 sm:pr-9 xl:grid-cols-6">
+                            <MiniField label="Categoría">
+                              <select className={cellInput} value={line.category} onChange={e => updateLine(line.id, { category: e.target.value as QuoteCategory })}>
+                                {QUOTE_CATEGORIES.map(c => <option key={c}>{c}</option>)}
+                              </select>
+                            </MiniField>
+                            <MiniField label="Unidad">
+                              <select className={cellInput} value={line.unit} onChange={e => updateLine(line.id, { unit: e.target.value })}>
+                                {!QUOTE_UNITS.includes(line.unit) && <option>{line.unit}</option>}
+                                {QUOTE_UNITS.map(u => <option key={u}>{u}</option>)}
+                              </select>
+                            </MiniField>
+                            <MiniField label="Cantidad">
+                              <input className={`${cellInput} text-right`} inputMode="decimal" value={line.quantity} onChange={e => updateLine(line.id, { quantity: e.target.value })} />
+                            </MiniField>
+                            <MiniField label="Precio unitario">
+                              <input className={`${cellInput} text-right ${missingPrice ? 'border-warning bg-warning-surface/60' : ''}`} inputMode="numeric" value={line.unitPrice} onChange={e => updateLine(line.id, { unitPrice: e.target.value })} placeholder="$0" />
+                            </MiniField>
+                            <MiniField label="Plazo (días)">
+                              <input className={`${cellInput} text-right`} inputMode="numeric" value={line.days} onChange={e => updateLine(line.id, { days: e.target.value.replace(/[^\d]/g, '') })} placeholder="—" />
+                            </MiniField>
+                            <MiniField label="Total">
+                              <p className={`rounded-lg px-2 py-1.5 text-right font-mono text-sm font-bold ${missingPrice ? 'text-warning' : 'bg-slate-50 text-slate-800'}`}>{missingPrice ? 'Sin precio' : clp(lineTotal(line))}</p>
+                            </MiniField>
+                          </div>
+                          {sections.length > 1 && (
+                            <div className="mt-1.5 sm:pl-11">
+                              <select
+                                value={group.name}
+                                onChange={e => updateLine(line.id, { section: e.target.value })}
+                                aria-label="Mover a otra sección"
+                                className="rounded-md border border-transparent bg-transparent py-0.5 text-[11px] text-slate-400 outline-none hover:border-slate-200 hover:text-slate-600"
+                              >
+                                {sections.map(s => <option key={s} value={s}>{s === group.name ? 'Mover a otra sección…' : `→ ${s}`}</option>)}
+                              </select>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <button type="button" onClick={() => addLine({ section: group.name })} className="w-full border-t border-dashed border-slate-200 bg-slate-50 py-2 text-xs font-semibold text-primary hover:bg-primary-surface">
+                    + Agregar partida en esta sección
+                  </button>
+                </div>
+              ))}
             </div>
             {!data.lines.length && <p className="py-6 text-center text-sm text-slate-400">Sin partidas. Usa "Importar desde el informe" o agrega una.</p>}
-            {data.lines.some(l => !num(l.unitPrice)) && <p className="mt-2 text-xs text-warning">Las celdas resaltadas no tienen precio.</p>}
+            {data.lines.some(l => !num(l.unitPrice)) && <p className="mt-3 text-xs text-warning">Las partidas resaltadas aún no tienen precio unitario.</p>}
           </Section>
 
           <Section title="Formación del precio" hint="Porcentajes sobre el costo directo, igual que en la planilla.">
@@ -360,6 +417,36 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block"><span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">{label}</span>{children}</label>;
+}
+
+/** Textarea que ajusta su alto al contenido para mostrar la descripción completa. */
+function AutoTextarea({ value, onChange, className, placeholder, ...rest }: { value: string; onChange: (value: string) => void; className: string; placeholder?: string; 'aria-label'?: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 2}px`;
+  };
+  useLayoutEffect(fit, [value]);
+  useEffect(() => {
+    // Recalcula al cambiar el ancho (rotar el celular, abrir/cerrar paneles).
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === lastWidth) return; // solo cambios de ancho; el alto lo fija fit()
+      lastWidth = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return <textarea ref={ref} rows={1} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} className={className} {...rest} />;
+}
+
+function MiniField({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="block min-w-0"><span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</span>{children}</label>;
 }
 
 function ListEditor({ items, onChange, placeholder }: { items: string[]; onChange: (items: string[]) => void; placeholder: string }) {
