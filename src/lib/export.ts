@@ -115,6 +115,7 @@ interface PreparedData {
   recommendations: string[];
   logo: LoadedImage | null;
   signature: LoadedImage | null;
+  clientSignature: LoadedImage | null;
   cover: LoadedImage | null;
   plant: LoadedImage | null;
   schema: LoadedImage | null;
@@ -130,9 +131,10 @@ async function prepare(report: Report, issuer: Issuer, options: ExportOptions): 
   });
   const recommendationsText = report.details?.recommendations?.trim() || auto.recommendations;
   const photos = report.photos.slice().sort((a, b) => a.order - b.order);
-  const [logo, signature, cover, plant, schema, calc, ...photoImages] = await Promise.all([
+  const [logo, signature, clientSignature, cover, plant, schema, calc, ...photoImages] = await Promise.all([
     options.includeCoverLogo ? loadImage(issuer.logoUrl) : Promise.resolve(null),
     loadImage(issuer.signatureUrl),
+    loadImage(report.details?.clientSignature?.imageUrl || ''),
     loadImage(report.coverPhotoUrl || photos[0]?.url || ''),
     loadImage(report.plantPhotoUrl || ''),
     loadImage(report.schemaUrl || ''),
@@ -144,7 +146,7 @@ async function prepare(report: Report, issuer: Issuer, options: ExportOptions): 
     plan: sectionPlan(report.type),
     conclusions: report.details?.conclusions?.trim() || auto.conclusions,
     recommendations: recommendationsText.split('\n').map(s => s.trim()).filter(Boolean),
-    logo, signature, cover, plant, schema, calc,
+    logo, signature, clientSignature, cover, plant, schema, calc,
     photos: photos.map((p, i) => ({ caption: p.caption, image: photoImages[i] })),
   };
 }
@@ -489,7 +491,10 @@ function docxSection(d: PreparedData, key: SectionKey): (Paragraph | Table)[] {
           rows: [new TableRow({ children: [
             sign(d.signature, issuer.personName, [issuer.licenseClass && `Instalador Eléctrico Clase ${issuer.licenseClass}`, issuer.personRut && `RUT ${issuer.personRut}`, issuer.companyName].filter(Boolean) as string[]),
             sign(null, det.reviewerName || '', [det.reviewerRole || 'Revisor / mandante']),
-          ] })],
+          ] }), ...(det.clientSignature ? [new TableRow({ children: [
+            sign(d.clientSignature, det.clientSignature.name, [det.clientSignature.rut ? `RUT ${det.clientSignature.rut}` : '', `Recibe conforme · ${formatDateCL(det.clientSignature.signedAt)}`].filter(Boolean)),
+            new TableCell({ width: { size: half, type: WidthType.DXA }, children: [new Paragraph('')] }),
+          ] })] : [])],
         }),
       ];
     }
@@ -781,7 +786,7 @@ function pdfSection(w: PdfWriter, d: PreparedData, key: SectionKey) {
     case 'firmas': {
       w.ensure(50);
       const colW = w.width / 2;
-      const top = w.y + 4;
+      let top = w.y + 4;
       const block = (x: number, img: LoadedImage | null, name: string, roles: string[]) => {
         let y = top;
         if (img) {
@@ -799,6 +804,13 @@ function pdfSection(w: PdfWriter, d: PreparedData, key: SectionKey) {
       block(w.M, d.signature, issuer.personName, [issuer.licenseClass ? `Instalador Eléctrico Clase ${issuer.licenseClass}` : '', issuer.personRut ? `RUT ${issuer.personRut}` : '', issuer.companyName]);
       block(w.M + colW, null, det.reviewerName || '', [det.reviewerRole || 'Revisor / mandante']);
       w.y = top + 45;
+      if (det.clientSignature) {
+        w.ensure(50);
+        top = w.y + 4;
+        const cs = det.clientSignature;
+        block(w.M, d.clientSignature, cs.name, [cs.rut ? `RUT ${cs.rut}` : '', `Recibe conforme · ${formatDateCL(cs.signedAt)}`]);
+        w.y = top + 45;
+      }
     }
   }
 }

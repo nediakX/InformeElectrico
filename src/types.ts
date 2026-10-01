@@ -67,6 +67,17 @@ export interface ReportDetails {
   reviewerName?: string;
   reviewerRole?: string;
   revisionNumber?: string;
+  /** Firma de recepción conforme del cliente, tomada en el celular. */
+  clientSignature?: SignatureData;
+}
+
+/** Firma manuscrita capturada en pantalla. */
+export interface SignatureData {
+  imageUrl: string;
+  name: string;
+  rut?: string;
+  /** ISO 8601 */
+  signedAt: string;
 }
 
 export type TestType = 'continuidad' | 'aislacion' | 'tierra' | 'bucle' | 'diferencial';
@@ -218,6 +229,32 @@ export interface QuoteData {
     bankInfo: string;
   };
   notes: string;
+  /** Aceptación firmada por el cliente. */
+  acceptance?: SignatureData;
+}
+
+/** Plantilla reutilizable de cotización (partidas, alcances y condiciones). */
+export interface QuoteTemplate {
+  id: string;
+  name: string;
+  description: string;
+  lines: Omit<QuoteLine, 'id'>[];
+  scope: string[];
+  exclusions: string[];
+  /** true = incluida en la app (no se puede borrar). */
+  builtIn?: boolean;
+}
+
+/** Registro de un documento enviado por correo desde la app. */
+export interface DocumentSend {
+  id: string;
+  kind: 'informe' | 'cotizacion';
+  reportId: string | null;
+  quoteId: string | null;
+  recipients: string[];
+  subject: string;
+  filename: string;
+  sentAt: string;
 }
 
 export interface Quote {

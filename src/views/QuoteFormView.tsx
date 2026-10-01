@@ -10,6 +10,9 @@ import { formatRut, isValidRut } from '../lib/security';
 import type { ClientRecord } from '../lib/clients';
 import { ClientSuggestions, RutKindBadge } from '../components/ClientSuggest';
 import { CompanyLookupButton } from '../components/CompanyLookup';
+import QuoteTemplatesModal from '../components/QuoteTemplatesModal';
+import SignatureCapture from '../components/SignatureCapture';
+import SendEmailModal from '../components/SendEmailModal';
 
 interface Props {
   report: Report;
@@ -61,6 +64,8 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
   const initialJson = useRef(quote ? JSON.stringify(quote.data) : '');
   const [dirty, setDirty] = useState(() => JSON.stringify(data) !== initialJson.current);
   const [showCatalog, setShowCatalog] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [showSend, setShowSend] = useState(false);
   const totals = useMemo(() => computeQuote(data), [data]);
 
   useEffect(() => {
@@ -118,21 +123,24 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
     return null;
   };
 
-  const save = async (): Promise<boolean> => {
+  /** Guarda en la nube. `override` permite guardar un estado/datos recién cambiados sin esperar el render. */
+  const save = async (override: { status?: QuoteStatus; data?: QuoteData } = {}): Promise<boolean> => {
+    const nextStatus = override.status ?? status;
+    const nextData = override.data ?? data;
     const problem = validate();
     if (problem) { showToast(problem, 'error'); return false; }
     setSaving(true);
     try {
-      const saved = await saveQuote(user.id, { id: quoteId, reportId: report.id, status, data, total: totals.total });
+      const saved = await saveQuote(user.id, { id: quoteId, reportId: report.id, status: nextStatus, data: nextData, total: computeQuote(nextData).total });
       setQuoteId(saved.id);
-      initialJson.current = JSON.stringify(data);
+      initialJson.current = JSON.stringify(nextData);
       onSaved(saved);
       setDirty(false);
       try {
         localStorage.removeItem(draftKey);
         localStorage.setItem(defaultsKey(user.id), JSON.stringify({ commercial: { paymentTerms: data.commercial.paymentTerms, validity: data.commercial.validity, bankInfo: data.commercial.bankInfo, currency: data.commercial.currency }, params: data.params }));
       } catch { /* sin storage */ }
-      showToast(`Cotización N° ${data.number} guardada`, 'success');
+      showToast(`Cotización N° ${nextData.number} guardada`, 'success');
       return true;
     } catch (e) {
       showToast(`No se pudo guardar: ${(e as Error).message}`, 'error');
@@ -157,6 +165,31 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
     } finally {
       setExporting(null);
     }
+  };
+
+  const openSend = async () => {
+    if (!data.lines.some(l => lineTotal(l) > 0)) { showToast('Agrega al menos una partida con precio antes de enviar.', 'warning'); return; }
+    // El envío queda registrado contra la cotización guardada, así que se guarda antes.
+    if (dirty || !quoteId || quoteId.startsWith('local-')) {
+      const ok = await save();
+      if (!ok) return;
+    }
+    setShowSend(true);
+  };
+
+  const buildQuoteFile = async (format: string) => {
+    const { buildQuotePdf, buildQuoteWorkbook, quoteFilename } = await import('../lib/quoteExport');
+    const blob = format === 'xlsx' ? await buildQuoteWorkbook(data, issuer) : await buildQuotePdf(data, issuer);
+    return { blob, filename: `${quoteFilename(data)}.${format}` };
+  };
+
+  const setAcceptance = (acceptance: QuoteData['acceptance']) => {
+    const next = { ...data, acceptance };
+    setData(next);
+    // Firmar = aceptar; quitar la firma devuelve la cotización a "enviada".
+    const nextStatus: QuoteStatus = acceptance ? 'aceptada' : status === 'aceptada' ? 'enviada' : status;
+    setStatus(nextStatus);
+    void save({ status: nextStatus, data: next });
   };
 
   const rutInvalid = data.client.rut.length > 3 && !isValidRut(data.client.rut);
@@ -236,6 +269,7 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
           <Section title="Cuadro de precios" hint="Partidas agrupadas por sección. Escribe la descripción completa: así aparecerá en el Excel y el PDF.">
             <div className="mb-3 flex flex-wrap gap-2">
               <button type="button" onClick={importFromReport} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-primary-dark hover:bg-accent-dark">⚡ Importar desde el informe</button>
+              <button type="button" onClick={() => setShowTemplates(true)} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white hover:bg-primary-light">Plantillas</button>
               <button type="button" onClick={() => setShowCatalog(v => !v)} aria-expanded={showCatalog} className="rounded-lg border border-primary/20 bg-primary-surface px-3 py-1.5 text-xs font-semibold text-primary">Partidas frecuentes</button>
               <button type="button" onClick={() => addLine()} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-primary">+ Partida</button>
               <button type="button" onClick={() => addLine({ section: `${sections.length + 1}.0 Nueva sección` })} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-primary">+ Sección</button>
@@ -371,6 +405,17 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
           <Section title="Nota final y firma" hint="Aparece al cierre del PDF, sobre la firma de Mi perfil.">
             <textarea className={`${input} min-h-20`} value={data.notes} onChange={e => patch({ notes: e.target.value })} placeholder="Ej. Se realiza un esfuerzo con respecto a precios unitarios y fechas de cumplimiento…" />
           </Section>
+
+          <Section title="Aceptación del cliente" hint="El cliente firma en este equipo; la cotización queda como aceptada y la firma se agrega al PDF.">
+            <SignatureCapture
+              userId={user.id}
+              statement={`Acepto la Cotización N° ${data.number || '—'} de ${issuer.companyName} por un total de ${clp(totals.total)} IVA incluido, con sus alcances, exclusiones y condiciones comerciales.`}
+              value={data.acceptance}
+              defaultName={data.client.contact || data.client.name}
+              defaultRut={data.client.rut}
+              onChange={setAcceptance}
+            />
+          </Section>
         </div>
 
         {/* Resumen lateral */}
@@ -393,6 +438,7 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button onClick={() => void doExport('xlsx')} disabled={Boolean(exporting)} className="rounded-xl bg-white/10 px-3 py-2.5 text-xs font-bold hover:bg-white/20 disabled:opacity-60">{exporting === 'xlsx' ? 'Generando…' : 'Excel con gráficos'}</button>
               <button onClick={() => void doExport('pdf')} disabled={Boolean(exporting)} className="rounded-xl bg-accent px-3 py-2.5 text-xs font-bold text-primary-dark hover:bg-accent-dark disabled:opacity-60">{exporting === 'pdf' ? 'Generando…' : 'PDF para cliente'}</button>
+              <button onClick={() => void openSend()} disabled={Boolean(exporting) || saving} className="col-span-2 rounded-xl border border-white/30 px-3 py-2.5 text-xs font-bold hover:bg-white/10 disabled:opacity-60">✉ Enviar por correo al cliente</button>
             </div>
           </div>
 
@@ -428,6 +474,29 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
           </div>
         </aside>
       </main>
+
+      {showTemplates && (
+        <QuoteTemplatesModal userId={user.id} data={data} onApply={setData} onClose={() => setShowTemplates(false)} showToast={showToast} />
+      )}
+
+      {showSend && (
+        <SendEmailModal
+          kind="cotizacion"
+          title={`Cotización N° ${data.number} · ${data.title}`}
+          reportId={report.id}
+          quoteId={quoteId}
+          defaultTo={data.client.email}
+          defaultSubject={`Cotización N° ${data.number} – ${data.title}`}
+          defaultMessage={`Estimado(a) ${data.client.contact || data.client.name || 'cliente'}:\n\nAdjuntamos la Cotización N° ${data.number} por un total de ${clp(totals.total)} IVA incluido, con validez de ${data.commercial.validity || '15 días'}.\n\nQuedamos atentos a sus comentarios.\n\nSaludos cordiales,`}
+          formats={[{ id: 'pdf', label: 'PDF' }, { id: 'xlsx', label: 'Excel con gráficos' }]}
+          buildFile={buildQuoteFile}
+          onSent={() => {
+            showToast('Cotización enviada por correo.', 'success');
+            if (status === 'borrador') { setStatus('enviada'); void save({ status: 'enviada' }); }
+          }}
+          onClose={() => setShowSend(false)}
+        />
+      )}
     </div>
   );
 }

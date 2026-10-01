@@ -355,6 +355,7 @@ export async function buildQuoteWorkbook(data: QuoteData, issuer: Issuer): Promi
     ['Emisor', [issuer.companyName, issuer.companyRut && `RUT ${issuer.companyRut}`, issuer.giro && `Giro: ${issuer.giro}`].filter(Boolean).join(' · ')],
     ['Dirección / contacto', [issuer.companyAddress, issuer.phone, issuer.email].filter(Boolean).join(' · ')],
     ['Datos para transferencia', data.commercial.bankInfo],
+    ...(data.acceptance ? [['Aceptada por', `${data.acceptance.name}${data.acceptance.rut ? ` (RUT ${data.acceptance.rut})` : ''}, firmada el ${new Date(data.acceptance.signedAt).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}`] as [string, string]] : []),
   ] as [string, string][]).forEach(([k, v]) => {
     const row = condiciones.getRow(cr);
     row.values = [k, v || '—'];
@@ -698,24 +699,35 @@ export async function buildQuotePdf(data: QuoteData, issuer: Issuer): Promise<Bl
     data.exclusions.filter(Boolean).forEach(s => paragraph(s, { bullet: true }));
   }
 
-  // Firma
-  ensure(42);
+  // Firmas: emisor a la izquierda, aceptación del cliente a la derecha (si firmó).
+  ensure(52);
   y += 6;
   if (data.notes) paragraph(data.notes, { size: 9 });
-  if (signature) {
-    const s = fitInside(signature.width, signature.height, 45, 18);
-    pdf.addImage(signature.dataUrl, signature.type === 'png' ? 'PNG' : 'JPEG', M, y, s.width, s.height);
-    y += s.height + 1;
-  } else {
-    y += 12;
+  ensure(40);
+  const clientSignature = data.acceptance ? await loadImage(data.acceptance.imageUrl) : null;
+  const signTop = y;
+  const signBlock = (x: number, img: Awaited<ReturnType<typeof loadImage>>, lines: [string, ...string[]]) => {
+    let by = signTop;
+    if (img) {
+      const s = fitInside(img.width, img.height, 50, 18);
+      pdf.addImage(img.dataUrl, img.type === 'png' ? 'PNG' : 'JPEG', x, by + 18 - s.height, s.width, s.height);
+    }
+    by += 19;
+    pdf.setDrawColor(100, 116, 139);
+    pdf.line(x, by, x + 65, by);
+    by += 4.5;
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9); pdf.setTextColor(30, 41, 59);
+    pdf.text(lines[0], x, by);
+    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(8);
+    lines.slice(1).forEach((line, i) => pdf.text(line, x, by + 4 + i * 4));
+  };
+  signBlock(M, signature, [issuer.personName || issuer.companyName, issuer.companyName]);
+  if (data.acceptance) {
+    const a = data.acceptance;
+    const when = new Date(a.signedAt).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    signBlock(W / 2 + 8, clientSignature, [a.name, ...(a.rut ? [`RUT ${a.rut}`] : []), `Acepta la cotización · ${when}`]);
   }
-  pdf.setDrawColor(100, 116, 139);
-  pdf.line(M, y, M + 60, y);
-  y += 4.5;
-  pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9); pdf.setTextColor(30, 41, 59);
-  pdf.text(issuer.personName || issuer.companyName, M, y);
-  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(8);
-  pdf.text(issuer.companyName, M, y + 4);
+  y = signTop + 40;
 
   // Pie de página
   const pages = pdf.getNumberOfPages();

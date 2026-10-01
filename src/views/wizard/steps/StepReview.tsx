@@ -4,6 +4,7 @@ import { generateConclusions, summarizeLoads } from '../../../lib/electrical';
 import { calibrationStatus } from '../helpers';
 import { Update, UpdateDetails } from '../types';
 import { Card, FieldGroup, SectionHeader, inputClass } from '../ui';
+import SignatureCapture from '../../../components/SignatureCapture';
 
 export default function StepReview({ data, updateDetails, reportType, user, onGoToStep, stepTitles }: { data: WizardData; update: Update; updateDetails: UpdateDetails; reportType: ReportType; user: UserProfile; onGoToStep: (s: number) => void; stepTitles: string[] }) {
   const stepOf = (title: string) => stepTitles.indexOf(title) + 1;
@@ -94,6 +95,19 @@ export default function StepReview({ data, updateDetails, reportType, user, onGo
           <FieldGroup label="Cargo del revisor"><input value={det.reviewerRole ?? ''} onChange={e => updateDetails({ reviewerRole: e.target.value })} placeholder="Ej. Ingeniero eléctrico" className={inputClass} /></FieldGroup>
         </div>
         <p className="mt-2 text-xs text-slate-400">Preparado por: <strong>{user.name || user.email}</strong>{user.licenseClass ? ` · Instalador Clase ${user.licenseClass}` : ''}. La firma digital se toma de Mi perfil.</p>
+      </Card>
+
+      <Card>
+        <p className="text-sm font-bold text-slate-800">Recepción conforme del cliente</p>
+        <p className="mb-3 text-xs text-slate-400">Opcional. El cliente firma en este equipo al terminar la visita; la firma se agrega al Word y al PDF.</p>
+        <SignatureCapture
+          userId={user.id}
+          statement={`Declaro haber recibido la información de este informe sobre la instalación eléctrica ubicada en ${[data.address, data.commune].filter(Boolean).join(', ') || 'la dirección indicada'}, con fecha ${data.date || 'de hoy'}.`}
+          value={det.clientSignature}
+          defaultName={data.client}
+          defaultRut={data.clientRut}
+          onChange={clientSignature => updateDetails({ clientSignature })}
+        />
       </Card>
 
       <Card>
