@@ -1,43 +1,57 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { Report, ReportStatus, ReportType, UserProfile, WizardData } from './types';
+import { saveAs } from 'file-saver';
+import { Instrument, Quote, Report, ReportStatus, ReportType, UserProfile, WizardData } from './types';
 import LoginView from './views/LoginView';
 import DashboardView from './views/DashboardView';
 import TemplateSelectView from './views/TemplateSelectView';
-import WizardView from './views/WizardView';
-import ExportModal from './views/ExportModal';
+import WizardView from './views/wizard/WizardView';
+import ExportModal, { ExportAction } from './views/ExportModal';
 import ProfileView from './views/ProfileView';
 import ProjectView from './views/ProjectView';
 import QuoteFormView from './views/QuoteFormView';
+import ResetPasswordView from './views/ResetPasswordView';
 import { ToastContainer, ToastItem, ToastType } from './components/Toast';
 import { supabase } from './lib/supabase';
-import { fetchProfile } from './lib/auth';
+import { CompanyData, fetchInstruments, fetchProfile } from './lib/auth';
 import { createReport, deleteReport, duplicateReport, fetchReports, updateReport } from './lib/reports';
-import { exportReport } from './lib/export';
+import type { ExportOptions } from './lib/export';
+import { buildIssuer } from './lib/company';
+import { deleteQuote, fetchQuotes, quotesStoredLocally } from './lib/quotes';
+import { clearLocalDrafts, useIdleTimeout } from './lib/security';
 
-type View = 'login' | 'dashboard' | 'template' | 'project' | 'quote' | 'wizard' | 'profile';
+type View = 'login' | 'reset' | 'dashboard' | 'template' | 'project' | 'quote' | 'wizard' | 'profile';
 
-// Se lee UNA sola vez, al cargar el módulo, antes de que el cliente de Supabase
-// procese y limpie el hash de la URL. Así sabemos si esta carga de la página
-// viene del link "Confirmar mi correo" del email, para mostrar un aviso propio
-// en vez de dejar que la persona caiga en el login sin ninguna explicación.
-const CAME_FROM_EMAIL_CONFIRMATION =
-  typeof window !== 'undefined' && window.location.hash.includes('type=signup');
+/** Cierre de sesión automático tras este tiempo sin actividad. */
+const IDLE_TIMEOUT_MS = 30 * 60_000;
+
+// Se leen UNA sola vez, al cargar el módulo, antes de que el cliente de Supabase
+// procese y limpie el hash de la URL.
+const INITIAL_HASH = typeof window !== 'undefined' ? window.location.hash : '';
+const CAME_FROM_EMAIL_CONFIRMATION = INITIAL_HASH.includes('type=signup');
+const CAME_FROM_RECOVERY = INITIAL_HASH.includes('type=recovery');
 
 export default function App() {
   const [booting, setBooting] = useState(true);
-  const [view, setView] = useState<View>('login');
+  const [view, setView] = useState<View>(CAME_FROM_RECOVERY ? 'reset' : 'login');
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [company, setCompany] = useState<CompanyData | null>(null);
+  const [profileInstruments, setProfileInstruments] = useState<Instrument[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
   const [loadingReports, setLoadingReports] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<ReportType | null>(null);
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
   const [exportingReportId, setExportingReportId] = useState<string | null>(null);
   const [quotingReportId, setQuotingReportId] = useState<string | null>(null);
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   // Id del borrador en curso (informe nuevo que ya se guardó al menos una vez)
   const [draftId, setDraftId] = useState<string | null>(null);
   const draftIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
+  const pendingSaveRef = useRef<{ data: WizardData; step: number } | null>(null);
+  const recoveryRef = useRef(CAME_FROM_RECOVERY);
+  const loadedUserRef = useRef<string | null>(null);
   const profileNoticeUserRef = useRef<string | null>(null);
   const pendingEmailConfirmedToastRef = useRef(CAME_FROM_EMAIL_CONFIRMATION);
 
@@ -50,10 +64,17 @@ export default function App() {
     setToasts(ts => ts.filter(t => t.id !== id));
   }, []);
 
-  const loadReports = useCallback(async () => {
+  const loadData = useCallback(async (userId: string) => {
     setLoadingReports(true);
     try {
-      setReports(await fetchReports());
+      const [loadedReports, loadedQuotes, loadedInstruments] = await Promise.all([
+        fetchReports(),
+        fetchQuotes(userId).catch(() => [] as Quote[]),
+        fetchInstruments().catch(() => [] as Instrument[]),
+      ]);
+      setReports(loadedReports);
+      setQuotes(loadedQuotes);
+      setProfileInstruments(loadedInstruments);
     } catch (e) {
       showToast(`No se pudieron cargar los informes: ${(e as Error).message}`, 'error');
     } finally {
@@ -66,11 +87,20 @@ export default function App() {
     let active = true;
 
     const applySession = async (userId: string | null, email?: string) => {
+      // supabase-js vuelve a emitir SIGNED_IN al regresar a la pestaña: si es el mismo
+      // usuario ya cargado, no se recarga todo (evita parpadeos y consultas extra).
+      if (userId && userId === loadedUserRef.current) {
+        if (recoveryRef.current) setView('reset');
+        return;
+      }
       if (!userId) {
+        loadedUserRef.current = null;
         if (!active) return;
         setUser(null);
+        setCompany(null);
         setReports([]);
-        setView('login');
+        setQuotes([]);
+        setView(v => (v === 'reset' ? v : 'login'));
         setBooting(false);
         return;
       }
@@ -78,37 +108,41 @@ export default function App() {
         const profileData = await fetchProfile(userId, email);
         const { user: profile } = profileData;
         if (!active) return;
+        loadedUserRef.current = userId;
         setUser(profile);
+        setCompany(profileData.company);
         if (pendingEmailConfirmedToastRef.current) {
           pendingEmailConfirmedToastRef.current = false;
           showToast('¡Tu correo fue confirmado! Bienvenido a InfoElec.', 'success');
-          // Limpia el #access_token=...&type=signup de la barra de direcciones.
           window.history.replaceState(null, '', window.location.pathname);
         }
         const profileNeedsUpdate = !profile.name.trim() || !profile.rut.trim() || !profile.company.trim() || !profileData.company.rut.trim();
-        if (profileNeedsUpdate && profileNoticeUserRef.current !== userId) {
+        if (profileNeedsUpdate && profileNoticeUserRef.current !== userId && !recoveryRef.current) {
           profileNoticeUserRef.current = userId;
-          showToast('Completa o actualiza tus datos personales y de empresa desde Mi perfil.', 'warning', {
+          showToast('Completa tus datos personales y de empresa desde Mi perfil: aparecen en informes y cotizaciones.', 'warning', {
             label: 'Completar datos',
             onClick: () => setView('profile'),
           });
         }
-        setView(v => (v === 'login' ? 'dashboard' : v));
-        await loadReports();
+        // Tras abrir el enlace de recuperación, la persona DEBE definir una contraseña nueva.
+        setView(v => (recoveryRef.current ? 'reset' : v === 'login' ? 'dashboard' : v));
+        await loadData(userId);
       } catch (e) {
+        loadedUserRef.current = null; // permite reintentar en el próximo evento de sesión
         if (active) showToast(`Error al cargar el perfil: ${(e as Error).message}`, 'error');
       } finally {
         if (active) setBooting(false);
       }
     };
 
-    supabase.auth.getSession().then(({ data }) => {
-      applySession(data.session?.user.id ?? null, data.session?.user.email ?? undefined);
-    });
-
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
-        applySession(session?.user.id ?? null, session?.user.email ?? undefined);
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryRef.current = true;
+        setView('reset');
+      }
+      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'PASSWORD_RECOVERY') {
+        // Se difiere para no llamar a Supabase dentro del callback (evita bloqueos del cliente).
+        setTimeout(() => applySession(session?.user.id ?? null, session?.user.email ?? undefined), 0);
       } else if (event === 'SIGNED_OUT') {
         applySession(null);
       }
@@ -118,7 +152,29 @@ export default function App() {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [loadReports, showToast]);
+  }, [loadData, showToast]);
+
+  const handleLogout = useCallback(async (reason?: string) => {
+    if (navigator.onLine) clearLocalDrafts();
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Aunque falle la llamada, se limpia el estado local.
+    }
+    setUser(null);
+    setCompany(null);
+    setReports([]);
+    setQuotes([]);
+    setView('login');
+    if (reason) showToast(reason, 'info');
+  }, [showToast]);
+
+  useIdleTimeout(
+    Boolean(user) && view !== 'login' && view !== 'reset',
+    IDLE_TIMEOUT_MS,
+    () => void handleLogout('Por seguridad cerramos tu sesión tras 30 minutos sin actividad.'),
+    () => showToast('Tu sesión se cerrará en 1 minuto por inactividad.', 'warning'),
+  );
 
   const handleSelectTemplate = (type: ReportType) => {
     setSelectedTemplate(type);
@@ -138,49 +194,48 @@ export default function App() {
     setView('wizard');
   };
 
-  // ---- Autoguardado del wizard ----
-  const handleSaveDraft = useCallback(async (data: WizardData, step: number) => {
-    if (!user) return;
-    if (savingRef.current) return; // evita choques entre autoguardados
+  // ---- Autoguardado del wizard (con cola: nunca se pierde el último cambio) ----
+  const handleSaveDraft = useCallback(async (data: WizardData, step: number): Promise<boolean> => {
+    if (!user) return false;
+    if (savingRef.current) {
+      pendingSaveRef.current = { data, step };
+      return true;
+    }
     savingRef.current = true;
-
-    const payload = {
-      ...wizardDataToReport(data),
-      wizardStep: step,
-      coverPhotoUrl: data.photos[0]?.url,
-    };
-
+    let ok = true;
     try {
-      const targetId = editingReportId ?? draftIdRef.current;
-      if (targetId) {
-        const saved = await updateReport(targetId, payload);
-        setReports(rs => rs.map(r => (r.id === saved.id ? saved : r)));
-      } else {
-        const saved = await createReport(user.id, {
-          ...payload,
-          type: selectedTemplate!,
-          status: 'borrador',
-          exportHistory: [],
-        });
-        draftIdRef.current = saved.id;
-        setDraftId(saved.id);
-        setReports(rs => [saved, ...rs]);
+      let next: { data: WizardData; step: number } | null = { data, step };
+      while (next) {
+        pendingSaveRef.current = null;
+        const payload = { ...wizardDataToReport(next.data), wizardStep: next.step, coverPhotoUrl: next.data.photos[0]?.url };
+        const targetId = editingReportId ?? draftIdRef.current;
+        if (targetId) {
+          const saved = await updateReport(targetId, payload);
+          setReports(rs => rs.map(r => (r.id === saved.id ? saved : r)));
+        } else {
+          const saved = await createReport(user.id, { ...payload, type: selectedTemplate!, status: 'borrador', exportHistory: [] });
+          draftIdRef.current = saved.id;
+          setDraftId(saved.id);
+          setReports(rs => [saved, ...rs]);
+        }
+        next = pendingSaveRef.current;
       }
     } catch (e) {
-      showToast(`No se pudo guardar: ${(e as Error).message}`, 'error');
+      ok = false;
+      if (navigator.onLine) showToast(`No se pudo guardar: ${(e as Error).message}`, 'error');
     } finally {
       savingRef.current = false;
     }
+    return ok;
   }, [user, editingReportId, selectedTemplate, showToast]);
 
   const handleFinishWizard = async (data: WizardData) => {
     if (!user) return;
-    const payload = {
-      ...wizardDataToReport(data),
-      status: 'finalizado' as ReportStatus,
-      wizardStep: 8,
-      coverPhotoUrl: data.photos[0]?.url,
-    };
+    const payload = { ...wizardDataToReport(data), status: 'finalizado' as ReportStatus, wizardStep: 8, coverPhotoUrl: data.photos[0]?.url };
+    // Si hay un autoguardado en curso (por ejemplo, el que crea el borrador), se espera
+    // a que termine para no crear el informe dos veces.
+    for (let i = 0; i < 100 && savingRef.current; i += 1) await new Promise(r => setTimeout(r, 100));
+    pendingSaveRef.current = null;
     try {
       const targetId = editingReportId ?? draftIdRef.current;
       const saved = targetId
@@ -199,35 +254,26 @@ export default function App() {
     }
   };
 
-  const handleDeleteReport = async (id: string) => {
-    const r = reports.find(x => x.id === id);
-    const prev = reports;
-    setReports(rs => rs.filter(x => x.id !== id));
-    try {
-      await deleteReport(id);
-      showToast(`"${r?.projectName || 'Informe'}" eliminado`, 'info');
-    } catch (e) {
-      setReports(prev);
-      showToast(`No se pudo eliminar: ${(e as Error).message}`, 'error');
-    }
-  };
-
   const handleDeleteReports = async (ids: string[]) => {
     const previousReports = reports;
     setReports(current => current.filter(report => !ids.includes(report.id)));
     try {
       await Promise.all(ids.map(id => deleteReport(id)));
-      showToast(`${ids.length} informes eliminados`, 'info');
+      if (user) {
+        const related = quotes.filter(q => ids.includes(q.reportId));
+        await Promise.all(related.map(q => deleteQuote(user.id, q.id)));
+        setQuotes(qs => qs.filter(q => !ids.includes(q.reportId)));
+      }
+      const single = previousReports.find(r => r.id === ids[0]);
+      showToast(ids.length === 1 ? `"${single?.projectName || 'Informe'}" eliminado` : `${ids.length} informes eliminados`, 'info');
     } catch (e) {
       setReports(previousReports);
-      showToast(`No se pudieron eliminar todos los informes: ${(e as Error).message}`, 'error');
+      showToast(`No se pudieron eliminar: ${(e as Error).message}`, 'error');
     }
   };
 
   const handleChangeStatus = async (id: string, status: ReportStatus) => {
-    const labels: Record<ReportStatus, string> = {
-      borrador: 'borrador', revision: 'en revisión', finalizado: 'finalizado', exportado: 'exportado',
-    };
+    const labels: Record<ReportStatus, string> = { borrador: 'borrador', revision: 'en revisión', finalizado: 'finalizado', exportado: 'exportado' };
     try {
       const saved = await updateReport(id, { status });
       setReports(rs => rs.map(r => (r.id === id ? saved : r)));
@@ -249,8 +295,8 @@ export default function App() {
     }
   };
 
-  const handleStartQuote = async (id?: string) => {
-    let project = id ? reports.find(report => report.id === id) : undefined;
+  const handleStartQuote = async (reportId?: string, quoteId?: string) => {
+    let project = reportId ? reports.find(report => report.id === reportId) : undefined;
     if (!project && user && selectedTemplate) {
       try {
         project = await createReport(user.id, {
@@ -268,28 +314,62 @@ export default function App() {
     }
     if (!project) return;
     setQuotingReportId(project.id);
+    setEditingQuoteId(quoteId ?? quotes.find(q => q.reportId === project!.id)?.id ?? null);
     setSelectedTemplate(project.type);
     setView('quote');
   };
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setReports([]);
-    setView('login');
+  const handleExport = async (report: Report, format: 'pdf' | 'docx', options: ExportOptions, action: ExportAction) => {
+    // Las librerías de Word/PDF se cargan solo al exportar (la app abre más rápido).
+    const { buildReportFile } = await import('./lib/export');
+    const { blob, filename } = await buildReportFile(report, buildIssuer(user, company), format, options);
+    if (action === 'share') {
+      const file = new File([blob], filename, { type: blob.type });
+      let shared = false;
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: report.projectName || 'Informe eléctrico' });
+          shared = true;
+        } catch (e) {
+          // Si la persona cancela, no se registra nada. Si el navegador rechaza por
+          // haber pasado mucho tiempo desde el clic (NotAllowedError), se descarga.
+          if ((e as Error).name === 'AbortError') throw e;
+        }
+      }
+      if (!shared) {
+        saveAs(blob, filename);
+        showToast('No se pudo abrir el menú de compartir: se descargó el documento.', 'info');
+      }
+    } else {
+      saveAs(blob, filename);
+    }
+    const history = [...report.exportHistory, {
+      version: `1.${report.exportHistory.length}`,
+      format,
+      date: new Date().toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }),
+      filename,
+    }];
+    try {
+      const saved = await updateReport(report.id, { status: 'exportado', exportHistory: history });
+      setReports(rs => rs.map(r => (r.id === saved.id ? saved : r)));
+      showToast(`Informe exportado como ${format.toUpperCase()}`, 'success');
+    } catch (e) {
+      showToast(`No se pudo registrar la exportación: ${(e as Error).message}`, 'error');
+    }
   };
 
   const exportingReport = exportingReportId ? reports.find(r => r.id === exportingReportId) : null;
+  const quotingReport = quotingReportId ? reports.find(r => r.id === quotingReportId) : undefined;
 
   const wizardSource =
     editingReportId ? reports.find(r => r.id === editingReportId) :
     draftId         ? reports.find(r => r.id === draftId)         : undefined;
   const wizardInitialData = wizardSource ? reportToWizardData(wizardSource) : undefined;
 
-  if (booting) {
+  if (booting && view !== 'reset') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="flex items-center gap-3 text-slate-400">
+        <div className="flex items-center gap-3 text-slate-400" role="status">
           <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -304,29 +384,44 @@ export default function App() {
     <div className="min-h-screen">
       {view === 'login' && <LoginView showToast={showToast} />}
 
+      {view === 'reset' && (
+        <ResetPasswordView
+          email={user?.email}
+          showToast={showToast}
+          onDone={() => {
+            recoveryRef.current = false;
+            window.history.replaceState(null, '', window.location.pathname);
+            setView(user ? 'dashboard' : 'login');
+          }}
+          onCancel={() => {
+            recoveryRef.current = false;
+            void handleLogout();
+          }}
+        />
+      )}
+
       {view === 'dashboard' && user && (
         <DashboardView
           user={user}
           reports={reports}
+          quotes={quotes}
+          instruments={profileInstruments}
           loading={loadingReports}
+          quotesLocal={quotesStoredLocally()}
           onNewReport={() => setView('template')}
           onEditReport={handleEditReport}
           onExportReport={id => setExportingReportId(id)}
-          onQuoteReport={id => void handleStartQuote(id)}
-          onDeleteReport={handleDeleteReport}
+          onQuoteReport={(id, quoteId) => void handleStartQuote(id, quoteId)}
           onDeleteReports={handleDeleteReports}
           onChangeStatus={handleChangeStatus}
           onDuplicateReport={handleDuplicateReport}
           onProfile={() => setView('profile')}
-          onLogout={handleLogout}
+          onLogout={() => void handleLogout()}
         />
       )}
 
       {view === 'template' && (
-        <TemplateSelectView
-          onSelect={handleSelectTemplate}
-          onBack={() => setView('dashboard')}
-        />
+        <TemplateSelectView onSelect={handleSelectTemplate} onBack={() => setView('dashboard')} />
       )}
 
       {view === 'project' && selectedTemplate && (
@@ -338,19 +433,30 @@ export default function App() {
         />
       )}
 
-      {view === 'quote' && selectedTemplate && (
+      {view === 'quote' && quotingReport && user && (
         <QuoteFormView
-          report={reports.find(report => report.id === quotingReportId)!}
+          key={`${quotingReport.id}-${editingQuoteId ?? 'nueva'}`}
+          report={quotingReport}
+          user={user}
+          issuer={buildIssuer(user, company)}
+          quote={quotes.find(q => q.id === editingQuoteId) ?? null}
+          allQuotes={quotes}
+          showToast={showToast}
+          onSaved={saved => {
+            setQuotes(qs => [saved, ...qs.filter(q => q.id !== saved.id)]);
+            setEditingQuoteId(saved.id);
+          }}
           onBack={() => setView('dashboard')}
-          onSaved={() => setView('dashboard')}
         />
       )}
 
-      {view === 'wizard' && selectedTemplate && (
+      {view === 'wizard' && selectedTemplate && user && (
         <WizardView
           reportType={selectedTemplate}
+          user={user}
           initialData={wizardInitialData}
-          offlineDraftKey={`${user?.id ?? 'local'}-${editingReportId ?? draftId ?? `nuevo-${selectedTemplate}`}`}
+          profileInstruments={profileInstruments}
+          offlineDraftKey={`${user.id}-${editingReportId ?? draftId ?? `nuevo-${selectedTemplate}`}`}
           onSaveDraft={handleSaveDraft}
           onFinish={handleFinishWizard}
           onBack={() => setView('dashboard')}
@@ -360,10 +466,15 @@ export default function App() {
       {view === 'profile' && user && (
         <ProfileView
           user={user}
-          onUpdate={u => setUser(u)}
+          onUpdate={(u, c, instruments) => {
+            setUser(u);
+            setCompany(c);
+            if (instruments) setProfileInstruments(instruments);
+          }}
           onBack={() => setView('dashboard')}
           showToast={showToast}
-          onAccountDeleted={handleLogout}
+          onAccountDeleted={() => void handleLogout()}
+          onSignedOutEverywhere={() => void handleLogout('Cerraste la sesión en todos tus dispositivos.')}
         />
       )}
 
@@ -371,23 +482,7 @@ export default function App() {
         <ExportModal
           report={exportingReport}
           onClose={() => setExportingReportId(null)}
-          onExport={async (format, options) => {
-            await exportReport(exportingReport, user!, format, options);
-            const history = [...exportingReport.exportHistory, {
-              version: `1.${exportingReport.exportHistory.length}`,
-              format,
-              date: new Date().toLocaleDateString('es-CL'),
-              filename: `${options.filename}.${format}`,
-            }];
-            try {
-              const saved = await updateReport(exportingReport.id, { status: 'exportado', exportHistory: history });
-              setReports(rs => rs.map(r => (r.id === saved.id ? saved : r)));
-              showToast(`Informe exportado como ${format.toUpperCase()}`, 'success');
-            } catch (e) {
-              showToast(`No se pudo registrar la exportación: ${(e as Error).message}`, 'error');
-            }
-            setExportingReportId(null);
-          }}
+          onExport={(format, options, action) => handleExport(exportingReport, format, options, action)}
         />
       )}
 
@@ -422,6 +517,7 @@ function wizardDataToReport(data: WizardData): Omit<Report, 'id' | 'type' | 'sta
     plantPhotoUrl: data.plantPhotoUrl,
     schemaUrl: data.schemaUrl,
     calcUrl: data.calcUrl,
+    details: data.details,
   };
 }
 
@@ -451,5 +547,6 @@ function reportToWizardData(report: Report): Partial<WizardData> {
     plantPhotoUrl: report.plantPhotoUrl ?? '',
     schemaUrl: report.schemaUrl ?? '',
     calcUrl: report.calcUrl ?? '',
+    details: report.details ?? {},
   };
 }
