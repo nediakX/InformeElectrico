@@ -19,12 +19,54 @@ export interface Instrument {
   model: string;
   selected: boolean;
   calibrationDate: string;
+  serialNumber?: string;
 }
+
+export type Severity = 'Alta' | 'Media' | 'Baja';
 
 export interface BulletItem {
   id: string;
   text: string;
   group: string;
+  /** Exigencia normativa incumplida (ej. "RIC N°10, 5.1"). */
+  norm?: string;
+  severity?: Severity;
+}
+
+export type PhaseType = 'mono' | 'tri';
+
+/** Fila del cuadro de cargas. Los campos calculados se derivan en lib/electrical.ts. */
+export interface LoadCircuit {
+  id: string;
+  name: string;
+  powerW: string;
+  powerFactor: string;
+  phase: PhaseType;
+  lengthM: string;
+  /** Sección elegida por el instalador; si está vacía se usa la sugerida. */
+  conductorMm2: string;
+  /** Protección elegida (A); si está vacía se usa la sugerida. */
+  protectionA: string;
+}
+
+/** Datos técnicos adicionales del informe (columna `details` jsonb). */
+export interface ReportDetails {
+  meterNumber?: string;
+  distributorCompany?: string;
+  supplyType?: string;
+  installedPowerKw?: string;
+  buildingDescription?: string;
+  materialsPrincipales?: string;
+  loadCircuits?: LoadCircuit[];
+  groundingMethod?: string;
+  groundingDistanceC?: string;
+  groundingDistanceP?: string;
+  groundingSoil?: string;
+  conclusions?: string;
+  recommendations?: string;
+  reviewerName?: string;
+  reviewerRole?: string;
+  revisionNumber?: string;
 }
 
 export type TestType = 'continuidad' | 'aislacion' | 'tierra' | 'bucle' | 'diferencial';
@@ -37,6 +79,8 @@ export interface TestResult {
   unit: string;
   methodology: string;
   status: 'cumple' | 'no_cumple' | 'pendiente';
+  /** Circuito o tablero donde se midió (ej. "TDA 1 – C3 enchufes"). */
+  circuit?: string;
 }
 
 export interface PhotoItem {
@@ -85,6 +129,7 @@ export interface Report {
   lastSaved: string;
   exportHistory: ExportRecord[];
   wizardStep: number;
+  details: ReportDetails;
 }
 
 export interface WizardData {
@@ -119,4 +164,67 @@ export interface WizardData {
   tests: TestResult[];
   // Step 7
   photos: PhotoItem[];
+  // Datos técnicos adicionales repartidos en varios pasos
+  details: ReportDetails;
+}
+
+// ─── Cotizaciones ───────────────────────────────────────────────────────────
+
+export type QuoteCategory =
+  | 'Materiales'
+  | 'Equipos'
+  | 'Artefactos'
+  | 'Mano de obra'
+  | 'Ingeniería'
+  | 'Asesorías'
+  | 'Herramientas'
+  | 'Otros';
+
+export interface QuoteLine {
+  id: string;
+  /** Sección o partida agrupadora (ej. "1.0 Tablero general"). */
+  section: string;
+  category: QuoteCategory;
+  description: string;
+  unit: string;
+  quantity: string;
+  unitPrice: string;
+  /** Plazo en días hábiles (texto libre, ej. "5"). */
+  days: string;
+}
+
+export type QuoteStatus = 'borrador' | 'enviada' | 'aceptada' | 'rechazada';
+
+export interface QuoteData {
+  number: string;
+  replaces: string;
+  title: string;
+  date: string;
+  client: { name: string; rut: string; contact: string; email: string; phone: string; address: string };
+  scope: string[];
+  exclusions: string[];
+  lines: QuoteLine[];
+  params: {
+    generalExpensesPct: number;
+    contingencyPct: number;
+    profitPct: number;
+    ivaPct: number;
+  };
+  commercial: {
+    currency: string;
+    paymentTerms: string;
+    validity: string;
+    deliveryTerm: string;
+    bankInfo: string;
+  };
+  notes: string;
+}
+
+export interface Quote {
+  id: string;
+  reportId: string;
+  status: QuoteStatus;
+  data: QuoteData;
+  total: number;
+  updatedAt: string;
 }

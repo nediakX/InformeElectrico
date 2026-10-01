@@ -58,7 +58,11 @@ export function authErrorMessage(message: string): string {
   if (m.includes('invalid login credentials')) return 'Correo o contraseña incorrectos.';
   if (m.includes('email not confirmed')) return 'Debes confirmar tu correo antes de ingresar.';
   if (m.includes('user already registered')) return 'Ya existe una cuenta con este correo.';
-  if (m.includes('password should be at least')) return 'La contraseña debe tener al menos 6 caracteres.';
+  if (m.includes('password should be at least')) return 'La contraseña es demasiado corta.';
+  if (m.includes('weak') || m.includes('pwned') || m.includes('known to be')) return 'Esa contraseña es débil o apareció en filtraciones conocidas. Elige otra.';
+  if (m.includes('should be different')) return 'La nueva contraseña debe ser distinta a la actual.';
+  if (m.includes('session') && (m.includes('missing') || m.includes('expired'))) return 'Tu sesión expiró. Vuelve a abrir el enlace o inicia sesión otra vez.';
+  if (m.includes('failed to fetch') || m.includes('network')) return 'No hay conexión con el servidor. Revisa tu internet.';
   if (m.includes('unable to validate email')) return 'El correo no tiene un formato válido.';
   if (m.includes('email rate limit')) return 'Se alcanzó el límite de correos de confirmación por ahora. Espera unos 30-60 minutos e inténtalo de nuevo.';
   if (m.includes('rate limit') || m.includes('too many')) return 'Demasiados intentos. Espera un momento y vuelve a intentar.';
@@ -201,6 +205,39 @@ interface InstrumentRow {
   model: string;
   selected: boolean;
   calibration_date: string | null;
+  serial_number?: string | null;
+}
+
+// `serial_number` llega con la migración 20261001_mejoras.sql; sin ella se omite.
+let serialColumnAvailable = true;
+
+const rowToInstrument = (r: InstrumentRow): Instrument => ({
+  id: r.id,
+  name: r.name,
+  model: r.model ?? '',
+  selected: r.selected,
+  calibrationDate: r.calibration_date ?? '',
+  serialNumber: r.serial_number ?? '',
+});
+
+function instrumentColumns(inst: Partial<Instrument>): Record<string, unknown> {
+  return {
+    ...(inst.name !== undefined && { name: inst.name }),
+    ...(inst.model !== undefined && { model: inst.model }),
+    ...(inst.selected !== undefined && { selected: inst.selected }),
+    ...(inst.calibrationDate !== undefined && { calibration_date: inst.calibrationDate || null }),
+    ...(serialColumnAvailable && inst.serialNumber !== undefined && { serial_number: inst.serialNumber || null }),
+  };
+}
+
+async function withSerialFallback<T>(run: () => PromiseLike<{ data: T; error: { code?: string; message: string } | null }>): Promise<T> {
+  let { data, error } = await run();
+  if (error && serialColumnAvailable && /serial_number/.test(error.message)) {
+    serialColumnAvailable = false;
+    ({ data, error } = await run());
+  }
+  if (error) throw error;
+  return data;
 }
 
 export async function fetchInstruments(): Promise<Instrument[]> {
@@ -209,43 +246,20 @@ export async function fetchInstruments(): Promise<Instrument[]> {
     .select('*')
     .order('created_at', { ascending: true });
   if (error) throw error;
-  return (data as InstrumentRow[]).map(r => ({
-    id: r.id,
-    name: r.name,
-    model: r.model ?? '',
-    selected: r.selected,
-    calibrationDate: r.calibration_date ?? '',
-  }));
+  return (data as InstrumentRow[]).map(rowToInstrument);
 }
 
 export async function createInstrument(userId: string, inst: Omit<Instrument, 'id'>): Promise<Instrument> {
-  const { data, error } = await supabase
+  const data = await withSerialFallback(() => supabase
     .from('instruments')
-    .insert({
-      user_id: userId,
-      name: inst.name,
-      model: inst.model,
-      selected: inst.selected,
-      calibration_date: inst.calibrationDate || null,
-    })
+    .insert({ user_id: userId, ...instrumentColumns(inst) })
     .select('*')
-    .single();
-  if (error) throw error;
-  const r = data as InstrumentRow;
-  return { id: r.id, name: r.name, model: r.model, selected: r.selected, calibrationDate: r.calibration_date ?? '' };
+    .single());
+  return rowToInstrument(data as InstrumentRow);
 }
 
 export async function updateInstrument(id: string, patch: Partial<Instrument>) {
-  const { error } = await supabase
-    .from('instruments')
-    .update({
-      ...(patch.name !== undefined && { name: patch.name }),
-      ...(patch.model !== undefined && { model: patch.model }),
-      ...(patch.selected !== undefined && { selected: patch.selected }),
-      ...(patch.calibrationDate !== undefined && { calibration_date: patch.calibrationDate || null }),
-    })
-    .eq('id', id);
-  if (error) throw error;
+  await withSerialFallback(() => supabase.from('instruments').update(instrumentColumns(patch)).eq('id', id));
 }
 
 export async function deleteInstrument(id: string) {
@@ -253,10 +267,37 @@ export async function deleteInstrument(id: string) {
   if (error) throw error;
 }
 
+/**
+ * Sincroniza la lista editada en "Mi perfil" con la tabla: crea los nuevos
+ * (ids locales "custom-…"), actualiza los existentes y borra los quitados.
+ */
+export async function syncInstruments(userId: string, edited: Instrument[], original: Instrument[]): Promise<Instrument[]> {
+  const editedIds = new Set(edited.map(i => i.id));
+  await Promise.all(original.filter(i => !editedIds.has(i.id)).map(i => deleteInstrument(i.id)));
+  const result: Instrument[] = [];
+  for (const inst of edited) {
+    if (inst.id.startsWith('custom-')) {
+      const { id: _id, ...rest } = inst;
+      result.push(await createInstrument(userId, rest));
+    } else {
+      const before = original.find(o => o.id === inst.id);
+      if (!before || JSON.stringify(before) !== JSON.stringify(inst)) await updateInstrument(inst.id, inst);
+      result.push(inst);
+    }
+  }
+  return result;
+}
+
+/** Cierra la sesión en todos los dispositivos (revoca los refresh tokens). */
+export async function signOutEverywhere() {
+  const { error } = await supabase.auth.signOut({ scope: 'global' });
+  if (error) throw new Error(authErrorMessage(error.message));
+}
+
 export async function deleteAccount(email: string, password: string): Promise<void> {
   const { error: verifyError } = await supabase.auth.signInWithPassword({ email, password });
   if (verifyError) throw new Error('La contraseña no es correcta.');
 
   const { error } = await supabase.rpc('delete_user');
-  if (error) throw new Error('La eliminación segura de la cuenta no está configurada en Supabase.');
+  if (error) throw new Error('La eliminación segura de la cuenta no está configurada en Supabase (falta aplicar la migración con la función delete_user).');
 }

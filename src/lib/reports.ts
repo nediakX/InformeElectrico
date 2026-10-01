@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { BulletItem, ExportRecord, Instrument, PhotoItem, Report, ReportStatus, ReportType, TestResult } from '../types';
+import { BulletItem, ExportRecord, Instrument, PhotoItem, Report, ReportDetails, ReportStatus, ReportType, TestResult, VoltageLevel } from '../types';
 
 interface ReportRow {
   id: string;
@@ -34,10 +34,48 @@ interface ReportRow {
   export_history: ExportRecord[];
   wizard_step: number;
   updated_at: string;
+  // Columnas agregadas por supabase/migrations/20261001_mejoras.sql (pueden no existir aún).
+  voltage_level?: VoltageLevel | null;
+  details?: ReportDetails | null;
+}
+
+// ─── Compatibilidad con bases de datos sin la migración aplicada ────────────
+// Si las columnas `details`/`voltage_level` todavía no existen, se guardan en
+// este dispositivo para no perder datos y se reintenta la escritura sin ellas.
+
+let extendedColumnsAvailable = true;
+const LOCAL_DETAILS_PREFIX = 'infoelec-details-';
+
+function readLocalExtras(id: string): { details?: ReportDetails; voltageLevel?: VoltageLevel } {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_DETAILS_PREFIX + id) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalExtras(id: string, patch: Partial<Report>) {
+  if (patch.details === undefined && patch.voltageLevel === undefined) return;
+  try {
+    const current = readLocalExtras(id);
+    localStorage.setItem(LOCAL_DETAILS_PREFIX + id, JSON.stringify({
+      ...current,
+      ...(patch.details !== undefined && { details: patch.details }),
+      ...(patch.voltageLevel !== undefined && { voltageLevel: patch.voltageLevel }),
+    }));
+  } catch {
+    // Almacenamiento lleno o bloqueado: no hay más que hacer.
+  }
+}
+
+function isMissingColumnError(error: { code?: string; message?: string }): boolean {
+  const m = (error.message ?? '').toLowerCase();
+  return error.code === 'PGRST204' || error.code === '42703' || (m.includes('column') && (m.includes('details') || m.includes('voltage_level')));
 }
 
 export function rowToReport(row: ReportRow): Report {
   const photos = (row.photos ?? []).filter(photo => !photo.url.includes('picsum.photos'));
+  const local = row.details === undefined ? readLocalExtras(row.id) : {};
   return {
     id: row.id,
     type: row.type,
@@ -53,6 +91,7 @@ export function rowToReport(row: ReportRow): Report {
     client: row.client ?? '',
     clientRut: row.client_rut ?? '',
     installationType: row.installation_type ?? '',
+    voltageLevel: row.voltage_level ?? local.voltageLevel ?? undefined,
     date: row.report_date ?? '',
     norms: row.norms ?? [],
     instruments: row.instruments ?? [],
@@ -69,6 +108,7 @@ export function rowToReport(row: ReportRow): Report {
     lastSaved: row.updated_at,
     exportHistory: row.export_history ?? [],
     wizardStep: row.wizard_step ?? 1,
+    details: row.details ?? local.details ?? {},
   };
 }
 
@@ -103,6 +143,26 @@ function reportToRow(r: Partial<Report>): Record<string, unknown> {
   if (r.coverPhotoUrl !== undefined) row.cover_photo_url = r.coverPhotoUrl || null;
   if (r.exportHistory !== undefined) row.export_history = r.exportHistory;
   if (r.wizardStep !== undefined) row.wizard_step = r.wizardStep;
+  if (extendedColumnsAvailable) {
+    if (r.voltageLevel !== undefined) row.voltage_level = r.voltageLevel || null;
+    if (r.details !== undefined) row.details = r.details;
+  }
+  return row;
+}
+
+type WriteResult = PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
+
+/** Ejecuta la escritura y, si faltan las columnas nuevas, reintenta sin ellas. */
+async function writeWithFallback(write: (row: Record<string, unknown>) => WriteResult, patch: Partial<Report>): Promise<ReportRow> {
+  let { data, error } = await write(reportToRow(patch));
+  if (error && extendedColumnsAvailable && isMissingColumnError(error)) {
+    extendedColumnsAvailable = false;
+    console.warn('[InfoElec] Faltan las columnas details/voltage_level en "reports". Aplica supabase/migrations/20261001_mejoras.sql; mientras tanto se guardan en este dispositivo.');
+    ({ data, error } = await write(reportToRow(patch)));
+  }
+  if (error) throw error;
+  const row = data as ReportRow;
+  if (!extendedColumnsAvailable) writeLocalExtras(row.id, patch);
   return row;
 }
 
@@ -116,34 +176,32 @@ export async function fetchReports(): Promise<Report[]> {
 }
 
 export async function createReport(userId: string, report: Partial<Report>): Promise<Report> {
-  const { data, error } = await supabase
-    .from('reports')
-    .insert({ user_id: userId, ...reportToRow(report) })
-    .select('*')
-    .single();
-  if (error) throw error;
-  return rowToReport(data as ReportRow);
+  const row = await writeWithFallback(
+    values => supabase.from('reports').insert({ user_id: userId, ...values }).select('*').single(),
+    report,
+  );
+  return rowToReport(row);
 }
 
 export async function updateReport(id: string, patch: Partial<Report>): Promise<Report> {
-  const { data, error } = await supabase
-    .from('reports')
-    .update(reportToRow(patch))
-    .eq('id', id)
-    .select('*')
-    .single();
-  if (error) throw error;
-  return rowToReport(data as ReportRow);
+  const row = await writeWithFallback(
+    values => supabase.from('reports').update(values).eq('id', id).select('*').single(),
+    patch,
+  );
+  return rowToReport(row);
 }
 
 export async function deleteReport(id: string): Promise<void> {
   const { error } = await supabase.from('reports').delete().eq('id', id);
   if (error) throw error;
+  try { localStorage.removeItem(LOCAL_DETAILS_PREFIX + id); } catch { /* sin acceso a storage */ }
 }
 
 export async function duplicateReport(userId: string, source: Report): Promise<Report> {
+  // No se copia el id ni la marca de guardado del original.
+  const { id: _id, lastSaved: _lastSaved, ...rest } = source;
   return createReport(userId, {
-    ...source,
+    ...rest,
     projectName: `${source.projectName} (copia)`,
     status: 'borrador',
     exportHistory: [],

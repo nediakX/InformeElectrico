@@ -14,15 +14,17 @@ import {
   ShadingType,
   Table,
   TableCell,
-  TableRow,
   TableOfContents,
+  TableRow,
   TextRun,
   VerticalAlign,
   WidthType,
 } from 'docx';
-import { saveAs } from 'file-saver';
 import { jsPDF } from 'jspdf';
-import { Report, UserProfile } from '../types';
+import { BulletItem, Report, TestResult, TestType } from '../types';
+import { evaluateCircuit, formatMm2, generateConclusions, summarizeLoads, TEST_CRITERIA, toNumber } from './electrical';
+import { Issuer, fitInside, loadImage } from './company';
+import { makePdfUnicodeSafe } from './pdfText';
 
 export interface ExportOptions {
   includeIndex: boolean;
@@ -30,78 +32,196 @@ export interface ExportOptions {
   filename: string;
 }
 
-export type ExportCreator = Pick<UserProfile, 'name' | 'company' | 'rut' | 'licenseClass' | 'email' | 'phone'>;
-
-/**
- * Campos adicionales que este generador puede aprovechar si existen en tu modelo `Report`,
- * pero que NO son obligatorios: si no están definidos, cada sección cae a un placeholder
- * (igual que en la plantilla en blanco), así que este archivo funciona sin tocar `../types`.
- * Cuando quieras que dejen de verse como placeholder, solo agrega estos campos al tipo `Report`.
- */
-type ReportExt = Report & Partial<{
-  objective: string;
-  scope: string;
-  meterNumber: string;
-  distributorCompany: string;
-  supplyType: string;
-  installedPowerKw: string;
-  voltageLevel: string;
-  buildingDescription: string;
-  materialsPrincipales: string;
-  loadCircuits: Array<{ name: string; powerW?: string | number; currentA?: string | number; conductorMm2?: string; protection?: string; voltageDropPct?: string | number }>;
-  groundingResistanceOhm: string;
-  groundingInstrument: string;
-  groundingMethod: string;
-  groundingDistanceC: string;
-  groundingDistanceP: string;
-  groundingSoil: string;
-  conclusions: string;
-  recommendations: string[];
-  reviewerName: string;
-  reviewerRole: string;
-  revisionNumber: string;
-}>;
-
-type ReportItemExt = Report['observations'][number] & Partial<{ norm: string; severity: string }>;
-type InstrumentExt = Report['instruments'][number] & Partial<{ serialNumber: string; calibrationDue: string }>;
-type TestExt = Report['tests'][number] & Partial<{ category: 'continuidad' | 'aislacion' | 'tierra' | 'diferencial' | 'luxometria'; criterion: string }>;
+type LoadedImage = NonNullable<Awaited<ReturnType<typeof loadImage>>>;
 
 // ---------------------------------------------------------------------------
-// Estilo compartido
+// Modelo común: qué secciones lleva cada tipo de informe
 // ---------------------------------------------------------------------------
 
-const AZUL = '1F4E79';
-const GRIS = '808080';
-const PLACEHOLDER = '7F7F7F';
-const CONTENT_W = 9026; // ancho útil A4 con márgenes de 2.5cm, en DXA
-const A4_WIDTH_TWIP = 11906;
-const A4_HEIGHT_TWIP = 16838;
+type SectionKey =
+  | 'generalidades' | 'instrumentos' | 'inspeccion' | 'trabajos' | 'memoria'
+  | 'ensayos' | 'fotos' | 'conclusiones' | 'declaracion' | 'firmas';
 
-const border = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
-const allBorders = { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border };
+const SECTION_TITLES: Record<Report['type'], Partial<Record<SectionKey, string>>> = {
+  verificacion: {
+    generalidades: 'GENERALIDADES', instrumentos: 'INSTRUMENTOS UTILIZADOS', inspeccion: 'INSPECCIÓN INICIAL',
+    trabajos: 'TRABAJOS EJECUTADOS', memoria: 'MEMORIA DE CÁLCULO Y ESQUEMA UNILINEAL', ensayos: 'PRUEBAS Y ENSAYOS',
+    fotos: 'REGISTRO FOTOGRÁFICO', conclusiones: 'CONCLUSIONES Y RECOMENDACIONES', declaracion: 'DECLARACIÓN DE RESPONSABILIDAD', firmas: 'FIRMAS',
+  },
+  inicial: {
+    generalidades: 'GENERALIDADES', instrumentos: 'INSTRUMENTOS UTILIZADOS', inspeccion: 'OBSERVACIONES ENCONTRADAS',
+    trabajos: 'TRABAJOS PENDIENTES A REALIZAR', memoria: 'ESQUEMA UNILINEAL Y CUADRO DE CARGAS',
+    fotos: 'REGISTRO FOTOGRÁFICO', conclusiones: 'CONCLUSIONES Y RECOMENDACIONES', declaracion: 'DECLARACIÓN DE RESPONSABILIDAD', firmas: 'FIRMAS',
+  },
+  imagenes: { generalidades: 'ANTECEDENTES GENERALES', fotos: 'REGISTRO FOTOGRÁFICO', firmas: 'FIRMAS' },
+};
 
-type Align = (typeof AlignmentType)[keyof typeof AlignmentType];
+function sectionPlan(type: Report['type']): { key: SectionKey; title: string }[] {
+  return Object.entries(SECTION_TITLES[type]).map(([key, title], i) => ({ key: key as SectionKey, title: `${i + 1}. ${title}` }));
+}
 
-const NA = 'Sin especificar';
-const val = (v?: string | number | null, fallback = NA): string => (v === undefined || v === null || v === '' ? fallback : String(v));
-const placeholder = (text: string) => new TextRun({ text, italics: true, color: PLACEHOLDER });
+const TEST_LABELS: Record<TestType, string> = {
+  continuidad: 'Continuidad de conductores de protección',
+  aislacion: 'Resistencia de aislación',
+  tierra: 'Resistencia de puesta a tierra',
+  bucle: 'Impedancia del bucle de falla',
+  diferencial: 'Protecciones diferenciales',
+};
 
-function cleanFilename(filename: string): string {
-  const cleaned = filename.trim().replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_');
-  return cleaned || 'informe_electrico';
+const TEST_METHOD_TEXT: Record<TestType, string> = {
+  continuidad: 'Ensayo realizado con fuente de 4 V a 24 V en vacío, en corriente continua o alterna, con intensidad mínima de 0,2 A, aplicado sobre los conductores de protección (incluidas las conexiones equipotenciales) y los conductores activos de circuitos finales en bucle.',
+  aislacion: 'La resistencia de aislación se mide entre conductores de fase, entre fase y neutro, entre fase y conductor de protección, y entre neutro y conductor de protección.',
+  tierra: 'Medición por el método de caída de potencial con configuración de tres electrodos.',
+  bucle: 'Verificación de la eficacia de la protección contra contactos indirectos por desconexión automática de la alimentación.',
+  diferencial: 'Verificación del tiempo de disparo de los protectores diferenciales a su corriente nominal de operación (IΔn).',
+};
+
+const resultLabel = (t: TestResult) => (t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : 'Pendiente');
+const criterionLabel = (t: TestResult) => TEST_CRITERIA[t.type]?.label ?? '—';
+
+function reportTypeLabel(type: Report['type']): string {
+  return type === 'verificacion' ? 'INFORME TÉCNICO DE VERIFICACIÓN' : type === 'inicial' ? 'INFORME TÉCNICO INICIAL' : 'INFORME DE REGISTRO FOTOGRÁFICO';
 }
 
 function reportTitle(report: Report): string {
   return report.projectName.trim() || 'Informe eléctrico';
 }
 
-function reportTypeLabel(type: Report['type']): string {
-  return type === 'verificacion' ? 'INFORME TÉCNICO DE VERIFICACIÓN' : type === 'inicial' ? 'INFORME TÉCNICO INICIAL' : 'INFORME DE REGISTRO FOTOGRÁFICO';
+export function formatDateCL(iso?: string): string {
+  if (!iso) return '';
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return d && m && y ? `${d}-${m}-${y}` : iso;
+}
+
+function ubicacion(report: Report): string {
+  return [report.address, report.commune, report.region].filter(Boolean).join(', ');
+}
+
+function coordenadas(report: Report): string {
+  return report.utmY && report.utmX ? `${report.utmY} ; ${report.utmX} (lat ; lon, WGS84)` : '';
+}
+
+function cleanFilename(filename: string): string {
+  const cleaned = filename.trim().replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_');
+  return cleaned || 'informe_electrico';
+}
+
+interface PreparedData {
+  report: Report;
+  issuer: Issuer;
+  options: ExportOptions;
+  plan: { key: SectionKey; title: string }[];
+  conclusions: string;
+  recommendations: string[];
+  logo: LoadedImage | null;
+  signature: LoadedImage | null;
+  cover: LoadedImage | null;
+  plant: LoadedImage | null;
+  schema: LoadedImage | null;
+  calc: LoadedImage | null;
+  photos: { caption: string; image: LoadedImage | null }[];
+}
+
+async function prepare(report: Report, issuer: Issuer, options: ExportOptions): Promise<PreparedData> {
+  const auto = generateConclusions({
+    observations: report.observations, tests: report.type === 'verificacion' ? report.tests : [],
+    worksRealized: report.worksRealized, worksPending: report.worksPending, worksTodo: report.worksTodo,
+    loadCircuits: report.details?.loadCircuits, installationType: report.installationType,
+  });
+  const recommendationsText = report.details?.recommendations?.trim() || auto.recommendations;
+  const photos = report.photos.slice().sort((a, b) => a.order - b.order);
+  const [logo, signature, cover, plant, schema, calc, ...photoImages] = await Promise.all([
+    options.includeCoverLogo ? loadImage(issuer.logoUrl) : Promise.resolve(null),
+    loadImage(issuer.signatureUrl),
+    loadImage(report.coverPhotoUrl || photos[0]?.url || ''),
+    loadImage(report.plantPhotoUrl || ''),
+    loadImage(report.schemaUrl || ''),
+    loadImage(report.calcUrl || ''),
+    ...photos.map(p => loadImage(p.url)),
+  ]);
+  return {
+    report, issuer, options,
+    plan: sectionPlan(report.type),
+    conclusions: report.details?.conclusions?.trim() || auto.conclusions,
+    recommendations: recommendationsText.split('\n').map(s => s.trim()).filter(Boolean),
+    logo, signature, cover, plant, schema, calc,
+    photos: photos.map((p, i) => ({ caption: p.caption, image: photoImages[i] })),
+  };
+}
+
+const sectionTitle = (d: PreparedData, key: SectionKey) => d.plan.find(s => s.key === key)?.title ?? '';
+const sectionNumber = (d: PreparedData, key: SectionKey) => sectionTitle(d, key).split('.')[0];
+
+function testsOf(report: Report, type: TestType): TestResult[] {
+  return report.tests.filter(t => t.type === type && (t.value || t.status !== 'pendiente'));
+}
+
+function worksRows(report: Report): string[][] {
+  const rows: [BulletItem, string][] = [
+    ...report.worksRealized.map(w => [w, 'Ejecutado'] as [BulletItem, string]),
+    ...report.worksTodo.map(w => [w, 'Por realizar'] as [BulletItem, string]),
+    ...report.worksPending.map(w => [w, 'Pendiente'] as [BulletItem, string]),
+  ];
+  return rows.map(([w, estado], i) => [String(i + 1), w.text, w.group || '—', estado]);
+}
+
+function observationRows(items: BulletItem[]): string[][] {
+  return items.map((o, i) => [String(i + 1), o.text, o.norm || '—', o.severity || '—']);
+}
+
+function loadRows(report: Report): string[][] {
+  const circuits = report.details?.loadCircuits ?? [];
+  return circuits.map(c => {
+    const r = evaluateCircuit(c);
+    return [
+      c.name,
+      c.phase === 'tri' ? '3F' : '1F',
+      toNumber(c.powerW) ? Math.round(toNumber(c.powerW)).toLocaleString('es-CL') : '',
+      r.currentA !== null ? r.currentA.toFixed(1).replace('.', ',') : '',
+      r.conductorMm2 ? formatMm2(r.conductorMm2) : '',
+      r.protectionA ? `${r.protectionA} A` : '',
+      r.voltageDropPct !== null ? r.voltageDropPct.toFixed(2).replace('.', ',') : '',
+    ];
+  });
+}
+
+function generalRows(d: PreparedData): [string, string][] {
+  const { report } = d;
+  const det = report.details ?? {};
+  const loads = det.loadCircuits?.length ? summarizeLoads(det.loadCircuits) : null;
+  const rows: [string, string][] = [
+    ['Propietario / mandante', report.client],
+    ['RUT', report.clientRut],
+    ['Dirección de la instalación', ubicacion(report)],
+    ['Coordenadas geográficas', coordenadas(report)],
+    ['Tipo de instalación', report.installationType],
+    ['Nivel de tensión', report.voltageLevel || 'Baja tensión'],
+    ['Fecha de inspección', formatDateCL(report.date)],
+  ];
+  if (report.type !== 'imagenes') {
+    rows.push(
+      ['N° de empalme / cliente distribuidora', det.meterNumber || ''],
+      ['Empresa distribuidora', det.distributorCompany || ''],
+      ['Tipo de empalme', det.supplyType || ''],
+      ['Potencia instalada', det.installedPowerKw ? `${det.installedPowerKw} kW` : loads && loads.totalW ? `${loads.totalKw.toFixed(2).replace('.', ',')} kW (según cuadro de cargas)` : ''],
+    );
+  }
+  return rows;
 }
 
 // ---------------------------------------------------------------------------
-// Helpers DOCX
+// DOCX
 // ---------------------------------------------------------------------------
+
+const AZUL = '1F4E79';
+const GRIS = '808080';
+const PLACEHOLDER = '7F7F7F';
+const CONTENT_W = 9070;
+const border = { style: BorderStyle.SINGLE, size: 4, color: 'A6A6A6' };
+const allBorders = { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border };
+type Align = (typeof AlignmentType)[keyof typeof AlignmentType];
+
+const muted = (text: string) => new TextRun({ text, italics: true, color: PLACEHOLDER });
 
 function h1(text: string): Paragraph {
   return new Paragraph({
@@ -113,886 +233,672 @@ function h1(text: string): Paragraph {
 }
 
 function h2(text: string): Paragraph {
-  return new Paragraph({
-    heading: HeadingLevel.HEADING_2,
-    spacing: { before: 260, after: 120 },
-    children: [new TextRun({ text, bold: true, color: AZUL, size: 24 })],
-  });
+  return new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 240, after: 120 }, children: [new TextRun({ text, bold: true, color: AZUL, size: 24 })] });
 }
 
-/** Párrafo "Etiqueta: valor" — valor real en texto normal, o placeholder en cursiva gris si falta. */
-function campo(label: string, value?: string | number | null, fallback?: string): Paragraph {
-  const hasValue = value !== undefined && value !== null && value !== '';
-  return new Paragraph({
-    spacing: { after: 80 },
-    children: [
-      new TextRun({ text: `${label} `, bold: true }),
-      hasValue ? new TextRun({ text: String(value) }) : placeholder(fallback ?? `[${label.replace(/:$/, '')}]`),
-    ],
-  });
+function para(text: string, fallback = ''): Paragraph {
+  return new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 120 }, children: [text ? new TextRun({ text }) : muted(fallback)] });
 }
 
-function bulletsConfig() {
-  return {
-    config: [{
-      reference: 'vinetas',
-      levels: [{
-        level: 0,
-        format: LevelFormat.BULLET,
-        text: '\u2022',
-        alignment: AlignmentType.LEFT,
-        style: { paragraph: { indent: { left: 720, hanging: 360 } } },
-      }],
-    }],
-  };
+function bullet(text: string): Paragraph {
+  return new Paragraph({ numbering: { reference: 'vinetas', level: 0 }, spacing: { after: 60 }, children: [new TextRun({ text })] });
 }
 
-function bullet(text: string, isPlaceholder = false): Paragraph {
-  return new Paragraph({
-    numbering: { reference: 'vinetas', level: 0 },
-    spacing: { after: 60 },
-    children: [isPlaceholder ? placeholder(text) : new TextRun({ text })],
-  });
+function cellPara(children: TextRun[], align?: Align): Paragraph {
+  return new Paragraph({ alignment: align, spacing: { before: 50, after: 50 }, children });
 }
 
-function cellPara(children: TextRun[] | string, opts: { align?: Align } = {}): Paragraph {
-  return new Paragraph({
-    alignment: opts.align,
-    spacing: { before: 60, after: 60 },
-    children: Array.isArray(children) ? children : [new TextRun({ text: children, size: 20 })],
-  });
-}
-
-function cell(content: Paragraph[] | string, opts: { width: number; shade?: string; bold?: boolean; align?: Align; italics?: boolean; color?: string; placeholder?: boolean } = { width: 0 }): TableCell {
-  const paras = Array.isArray(content)
-    ? content
-    : [cellPara([new TextRun({
-        text: opts.placeholder ? content : content,
-        bold: opts.bold,
-        italics: opts.italics || opts.placeholder,
-        color: opts.placeholder ? PLACEHOLDER : opts.color,
-        size: 20,
-      })], { align: opts.align })];
+function cell(text: string, width: number, opts: { shade?: string; bold?: boolean; align?: Align; color?: string; italics?: boolean; span?: number } = {}): TableCell {
   return new TableCell({
-    width: { size: opts.width, type: WidthType.DXA },
+    width: { size: width, type: WidthType.DXA },
+    columnSpan: opts.span,
     verticalAlign: VerticalAlign.CENTER,
+    margins: { left: 80, right: 80 },
     shading: opts.shade ? { type: ShadingType.CLEAR, fill: opts.shade, color: 'auto' } : undefined,
-    children: paras,
+    children: [cellPara([new TextRun({ text, bold: opts.bold, italics: opts.italics, color: opts.color, size: 19 })], opts.align)],
   });
 }
 
-interface Col { label: string; w: number; }
+function dataTable(cols: { label: string; w: number }[], rows: string[][], emptyMessage: string, colorize?: (row: string[], col: number) => string | undefined): Table {
+  const total = cols.reduce((s, c) => s + c.w, 0);
+  const head = new TableRow({ tableHeader: true, children: cols.map(c => cell(c.label, c.w, { shade: 'DCE6F1', bold: true, color: '1F3864' })) });
+  const body = rows.length
+    ? rows.map(row => new TableRow({ cantSplit: true, children: cols.map((c, i) => cell(row[i] ?? '', c.w, { color: colorize?.(row, i) })) }))
+    : [new TableRow({ children: [cell(emptyMessage, total, { span: cols.length, italics: true, color: PLACEHOLDER })] })];
+  return new Table({ width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: cols.map(c => c.w), borders: allBorders, rows: [head, ...body] });
+}
 
-/** Tabla con cabecera azul/gris y filas de datos; si no hay filas, agrega una fila con el mensaje `emptyMessage`. */
-function dataTable(cols: Col[], rows: string[][], emptyMessage = 'No se registraron datos.'): Table {
-  const head = new TableRow({
-    tableHeader: true,
-    children: cols.map(c => cell(c.label, { width: c.w, shade: 'F2F2F2', bold: true })),
-  });
-  const bodyRows = rows.length
-    ? rows.map(row => new TableRow({ children: cols.map((c, i) => cell(row[i] ?? '', { width: c.w })) }))
-    : [new TableRow({ children: [cell(emptyMessage, { width: cols.reduce((s, c) => s + c.w, 0), italics: true, color: PLACEHOLDER })] })];
-  // Cuando la fila vacía debe fusionar todas las columnas, se arma la tabla aparte:
-  if (!rows.length) {
-    return new Table({
-      width: { size: CONTENT_W, type: WidthType.DXA },
-      columnWidths: cols.map(c => c.w),
-      borders: allBorders,
-      rows: [head, new TableRow({ children: [new TableCell({
-        columnSpan: cols.length,
-        width: { size: cols.reduce((s, c) => s + c.w, 0), type: WidthType.DXA },
-        children: [cellPara([placeholder(emptyMessage)])],
-      })] })],
-    });
-  }
+function keyValueTable(rows: [string, string][]): Table {
   return new Table({
     width: { size: CONTENT_W, type: WidthType.DXA },
-    columnWidths: cols.map(c => c.w),
+    columnWidths: [3400, CONTENT_W - 3400],
     borders: allBorders,
-    rows: [head, ...bodyRows],
+    rows: rows.map(([k, v]) => new TableRow({ children: [cell(k, 3400, { bold: true, shade: 'F2F2F2' }), cell(v || 'Sin especificar', CONTENT_W - 3400, { italics: !v, color: v ? undefined : PLACEHOLDER })] })),
   });
+}
+
+const severityColor = (row: string[], col: number) => (col === 3 ? (row[3] === 'Alta' ? 'C00000' : row[3] === 'Media' ? 'B26B00' : undefined) : undefined);
+const resultColor = (row: string[], col: number) => (col === row.length - 1 ? (row[col] === 'Conforme' ? '2E7D32' : row[col] === 'No conforme' ? 'C00000' : undefined) : undefined);
+
+/** Imagen con su proporción real, dentro de un máximo en píxeles. */
+function imageParagraph(image: LoadedImage | null, maxW: number, maxH: number, fallback: string): Paragraph {
+  if (!image) return new Paragraph({ alignment: AlignmentType.CENTER, children: [muted(fallback)] });
+  const size = fitInside(image.width, image.height, maxW, maxH);
+  return new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 120, after: 120 }, children: [new ImageRun({ data: image.data, transformation: size, type: image.type })] });
 }
 
 const spacer = () => new Paragraph({ children: [] });
+const pageBreak = () => new Paragraph({ children: [new PageBreak()] });
 
-// ---------------------------------------------------------------------------
-// Datos derivados del Report
-// ---------------------------------------------------------------------------
+function docxCover(d: PreparedData): (Paragraph | Table)[] {
+  const { report, issuer } = d;
+  const out: (Paragraph | Table)[] = [];
+  if (d.logo) out.push(imageParagraph(d.logo, 200, 70, ''));
+  out.push(
+    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: d.logo ? 200 : 900, after: 60 }, children: [new TextRun({ text: reportTypeLabel(report.type), bold: true, color: AZUL, size: 40 })] }),
+    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 360 }, children: [new TextRun({ text: 'INSTALACIÓN ELÉCTRICA', bold: true, color: AZUL, size: 28 })] }),
+    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 160 }, children: [new TextRun({ text: reportTitle(report).toUpperCase(), bold: true, size: 28 })] }),
+    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: [ubicacion(report) ? new TextRun({ text: ubicacion(report), size: 22 }) : muted('[Dirección – Comuna – Región]')] }),
+  );
+  if (coordenadas(report)) out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: [new TextRun({ text: `Coordenadas: ${coordenadas(report)}`, size: 20, color: '595959' })] }));
+  if (report.installationType) out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: [new TextRun({ text: report.installationType, italics: true, size: 22 })] }));
+  out.push(imageParagraph(d.cover, 480, 280, '[Fotografía de fachada principal]'), spacer());
 
-function ubicacion(report: Report): string {
-  return [report.address, report.commune, report.region].filter(Boolean).join(', ');
-}
-
-function coordenadasGeograficas(report: Report): string {
-  return [report.utmX, report.utmY].filter(Boolean).join(' ; ');
-}
-
-function itemsToRows(items: Report['observations'], estado?: string): string[][] {
-  return items.map((item) => (estado ? [item.text, estado] : [item.text]));
-}
-
-// ---------------------------------------------------------------------------
-// Construcción de secciones DOCX
-// ---------------------------------------------------------------------------
-
-async function buildCover(report: Report, creator: ExportCreator): Promise<(Paragraph | Table)[]> {
-  const r = report as ReportExt;
-  const coverImage = report.coverPhotoUrl ? await loadImage(report.coverPhotoUrl) : null;
-  const coverPhoto = new Table({
+  const w = CONTENT_W / 4;
+  const det = report.details ?? {};
+  out.push(new Table({
     width: { size: CONTENT_W, type: WidthType.DXA },
-    columnWidths: [CONTENT_W],
+    columnWidths: [w, w, w, w],
     borders: allBorders,
-    rows: [new TableRow({ children: [new TableCell({
-      width: { size: CONTENT_W, type: WidthType.DXA },
-      margins: { top: 160, bottom: 160, left: 160, right: 160 },
-      children: coverImage
-        ? [new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data: coverImage.data, transformation: { width: 430, height: 245 }, type: coverImage.type })] })]
-        : [new Paragraph({ alignment: AlignmentType.CENTER, children: [placeholder('[Fotografía de fachada principal]')] })],
-    })] })],
-  });
-  return [
-    spacer(), spacer(), spacer(),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 60 },
-      children: [new TextRun({ text: reportTypeLabel(report.type), bold: true, color: AZUL, size: 40 })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 400 },
-      children: [new TextRun({ text: 'INSTALACIÓN ELÉCTRICA', bold: true, color: AZUL, size: 30 })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 160 },
-      children: [new TextRun({ text: reportTitle(report).toUpperCase(), bold: true, size: 28 })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 80 },
-      children: report.address
-        ? [new TextRun({ text: [report.address, report.commune, report.region].filter(Boolean).join(' – '), size: 22 })]
-        : [placeholder('[Dirección – Comuna – Región]')],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 320 },
-      children: [new TextRun({ text: `Coordenadas geográficas: ${coordenadasGeograficas(report) || '[Latitud ; Longitud]'}`, size: 22 })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 480 },
-      children: [report.installationType
-        ? new TextRun({ text: report.installationType, italics: true, size: 22 })
-        : placeholder('[Tipo de instalación: casa habitación / local comercial / industrial]')],
-    }),
-    coverPhoto,
-    spacer(),
-    new Table({
-      width: { size: CONTENT_W, type: WidthType.DXA },
-      columnWidths: [2256, 2256, 2257, 2257],
-      borders: allBorders,
-      rows: [
-        new TableRow({
-          tableHeader: true,
-          children: [
-            cell('Fecha', { width: 2256, shade: 'F2F2F2', bold: true }),
-            cell('Revisión', { width: 2256, shade: 'F2F2F2', bold: true }),
-            cell('Preparado por', { width: 2257, shade: 'F2F2F2', bold: true }),
-            cell('Revisado / V°B°', { width: 2257, shade: 'F2F2F2', bold: true }),
-          ],
-        }),
-        new TableRow({
-          children: [
-            cell(report.date || '[DD.MM.AAAA]', { width: 2256, placeholder: !report.date }),
-            cell(`Rev. ${r.revisionNumber ?? '00'}`, { width: 2256 }),
-            cell(creator.name || '[Nombre]', { width: 2257, placeholder: !creator.name }),
-            cell(r.reviewerName || '[Nombre]', { width: 2257, placeholder: !r.reviewerName }),
-          ],
-        }),
-        new TableRow({
-          children: [
-            cell('', { width: 2256 }),
-            cell('', { width: 2256 }),
-            cell(`Instalador Eléctrico Clase ${creator.licenseClass || '[ ]'} / N° SEC: ${creator.rut || '[ ]'}`, { width: 2257, italics: true }),
-            cell(r.reviewerRole || '[Cargo]', { width: 2257, placeholder: !r.reviewerRole }),
-          ],
-        }),
-      ],
-    }),
-    new Paragraph({ children: [new PageBreak()] }),
-  ];
+    rows: [
+      new TableRow({ children: ['Fecha', 'Revisión', 'Preparado por', 'Revisado / V°B°'].map(l => cell(l, w, { shade: 'DCE6F1', bold: true, align: AlignmentType.CENTER })) }),
+      new TableRow({ children: [
+        cell(formatDateCL(report.date) || '—', w, { align: AlignmentType.CENTER }),
+        cell(`Rev. ${det.revisionNumber || '00'}`, w, { align: AlignmentType.CENTER }),
+        cell(issuer.personName || '—', w, { align: AlignmentType.CENTER }),
+        cell(det.reviewerName || '—', w, { align: AlignmentType.CENTER }),
+      ] }),
+      new TableRow({ children: [
+        cell('', w), cell('', w),
+        cell(issuer.licenseClass ? `Instalador Eléctrico Clase ${issuer.licenseClass}` : issuer.companyName, w, { italics: true, align: AlignmentType.CENTER }),
+        cell(det.reviewerRole || '', w, { italics: true, align: AlignmentType.CENTER }),
+      ] }),
+    ],
+  }));
+  out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 240 }, children: [new TextRun({ text: [issuer.companyName, issuer.companyRut && `RUT ${issuer.companyRut}`].filter(Boolean).join(' · '), size: 18, color: '595959' })] }));
+  out.push(pageBreak());
+  return out;
 }
 
-function buildIndex(report: Report, creator: ExportCreator): (Paragraph | Table)[] {
+function docxIndex(d: PreparedData): (Paragraph | Table)[] {
+  const det = d.report.details ?? {};
   return [
     h1('CONTROL DE REVISIONES'),
     dataTable(
-      [
-        { label: 'Rev.', w: 1000 }, { label: 'Fecha', w: 1500 }, { label: 'Descripción del cambio', w: 3526 },
-        { label: 'Elaboró', w: 1500 }, { label: 'Revisó', w: 1500 },
-      ],
-      [['00', report.date || '', 'Emisión inicial del informe', creator.name || '', '']],
+      [{ label: 'Rev.', w: 900 }, { label: 'Fecha', w: 1400 }, { label: 'Descripción del cambio', w: 3770 }, { label: 'Elaboró', w: 1500 }, { label: 'Revisó', w: 1500 }],
+      [[det.revisionNumber || '00', formatDateCL(d.report.date), 'Emisión inicial del informe', d.issuer.personName, det.reviewerName || '']],
+      '',
     ),
     h1('ÍNDICE'),
-    new TableOfContents('Tabla de contenido', { hyperlink: true, headingStyleRange: '1-2' }),
-    spacer(),
-    new Paragraph({ children: [placeholder('(Actualizar el índice en Word: clic derecho sobre la tabla → Actualizar campos)')] }),
-    new Paragraph({ children: [new PageBreak()] }),
+    // Word pide actualizar los campos al abrir (features.updateFields) y rellena el índice.
+    new TableOfContents('Índice', { hyperlink: true, headingStyleRange: '1-2' }),
+    pageBreak(),
   ];
 }
 
-function buildGeneralidades(report: Report, creator: ExportCreator): (Paragraph | Table)[] {
-  const r = report as ReportExt;
-  return [
-    h1('1. GENERALIDADES'),
-    h2('1.1 Objetivo del informe'),
-    new Paragraph({ children: [r.objective ? new TextRun({ text: r.objective }) : placeholder('[Indicar el propósito: verificar el estado de la instalación eléctrica existente, dejar constancia de los trabajos ejecutados y de los ensayos realizados, etc.]')] }),
-    h2('1.2 Alcance'),
-    new Paragraph({ children: [r.scope ? new TextRun({ text: r.scope }) : placeholder('[Describir qué recintos, tableros y circuitos quedan comprendidos en la verificación y cuáles quedan expresamente excluidos.]')] }),
-    h2('1.3 Antecedentes del cliente y de la instalación'),
-    campo('Propietario / mandante:', report.client),
-    campo('RUT:', report.clientRut, '[XX.XXX.XXX-X]'),
-    campo('Dirección de la instalación:', ubicacion(report) || undefined, '[Calle, número, comuna]'),
-    campo('N° de empalme / cliente distribuidora:', r.meterNumber, '[N°]'),
-    campo('Empresa distribuidora:', r.distributorCompany, '[Nombre]'),
-    campo('Tipo de empalme:', r.supplyType, '[Monofásico / trifásico – capacidad en A]'),
-    campo('Nivel de tensión:', r.voltageLevel, '[Baja tensión / Media tensión / Alta tensión]'),
-    campo('Potencia instalada estimada:', r.installedPowerKw, '[kW]'),
-    campo('Fecha de inspección:', report.date, '[DD.MM.AAAA]'),
-    h2('1.4 Normas y estándares aplicables'),
-    bullet('Ley 20.808 y normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).'),
-    ...(report.norms.length
-      ? report.norms.map(n => bullet(n))
-      : [bullet('[Pliegos técnicos normativos RIC y NCh Elec. aplicables]', true)]),
-  ];
-}
+function docxSection(d: PreparedData, key: SectionKey): (Paragraph | Table)[] {
+  const { report, issuer } = d;
+  const n = sectionNumber(d, key);
+  const det = report.details ?? {};
+  const title = h1(sectionTitle(d, key));
 
-function buildInstrumentos(report: Report): (Paragraph | Table)[] {
-  const instrumentos = report.instruments.filter(i => i.selected) as InstrumentExt[];
-  return [
-    h1('2. INSTRUMENTOS UTILIZADOS'),
-    new Paragraph({ spacing: { after: 180 }, children: [new TextRun({ text: 'Se deja constancia de los instrumentos empleados y de su certificado de calibración vigente (ver Anexo A).' })] }),
-    dataTable(
-      [
-        { label: 'Instrumento', w: 2400 }, { label: 'Marca / Modelo', w: 1800 }, { label: 'N° de serie', w: 1700 },
-        { label: 'Cert. calibración', w: 1600 }, { label: 'Vencimiento', w: 1526 },
-      ],
-      instrumentos.map(i => [i.name, i.model ?? '', i.serialNumber ?? '', i.calibrationDate ?? '', i.calibrationDue ?? '']),
-      'No se registraron instrumentos.',
-    ),
-  ];
-}
-
-async function buildInspeccion(report: Report): Promise<(Paragraph | Table)[]> {
-  const r = report as ReportExt;
-  const obs = report.observations as ReportItemExt[];
-  const plantImage = report.plantPhotoUrl ? await loadImage(report.plantPhotoUrl) : null;
-  return [
-    h1('3. INSPECCIÓN INICIAL'),
-    h2('3.1 Descripción del inmueble y de la instalación existente'),
-    new Paragraph({ children: [r.buildingDescription ? new TextRun({ text: r.buildingDescription }) : placeholder('[Número de pisos, distribución de recintos, ubicación del empalme, tablero general y tableros de distribución.]')] }),
-    h2('3.2 Planta o imagen de emplazamiento'),
-    plantImage
-      ? new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data: plantImage.data, transformation: { width: 430, height: 245 }, type: plantImage.type })] })
-      : new Paragraph({ children: [placeholder('[No se cargó una planta o imagen de emplazamiento.]')] }),
-    h2('3.3 Observaciones de la inspección inicial'),
-    new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: 'Registrar cada hallazgo indicando la exigencia normativa incumplida y su nivel de criticidad.' })] }),
-    dataTable(
-      [
-        { label: 'N°', w: 700 }, { label: 'Observación / hallazgo', w: 4426 },
-        { label: 'Norma de referencia', w: 2100 }, { label: 'Criticidad', w: 1800 },
-      ],
-      obs.map((o, i) => [String(i + 1), o.text, o.norm ?? '', o.severity ?? '']),
-      'No se registraron observaciones.',
-    ),
-  ];
-}
-
-function buildTrabajos(report: Report): (Paragraph | Table)[] {
-  const filas: string[][] = [
-    ...itemsToRows(report.worksRealized, 'Ejecutado'),
-    ...itemsToRows(report.worksPending, 'Pendiente'),
-    ...itemsToRows(report.worksTodo, 'Por realizar'),
-  ];
-  return [
-    h1('4. TRABAJOS EJECUTADOS'),
-    new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: 'Detalle de las intervenciones realizadas para levantar las observaciones señaladas en el punto 3.2.' })] }),
-    dataTable(
-      [{ label: 'N°', w: 700 }, { label: 'Descripción del trabajo', w: 4660 }, { label: 'Obs. que levanta', w: 2000 }, { label: 'Estado', w: 1666 }],
-      filas.map((f, i) => [String(i + 1), f[0], '', f[1]]),
-      'No se registraron trabajos.',
-    ),
-    h2('4.1 Materiales principales utilizados'),
-    new Paragraph({ children: [(report as ReportExt).materialsPrincipales ? new TextRun({ text: (report as ReportExt).materialsPrincipales }) : placeholder('[Indicar marca, sección de conductores, capacidad de protecciones y certificación SEC de cada material.]')] }),
-  ];
-}
-
-async function buildMemoriaCalculo(report: Report): Promise<(Paragraph | Table)[]> {
-  const r = report as ReportExt;
-  const circuitos = r.loadCircuits ?? [];
-  const schemaImage = report.schemaUrl ? await loadImage(report.schemaUrl) : null;
-  const calcImage = report.calcUrl ? await loadImage(report.calcUrl) : null;
-  return [
-    h1('5. MEMORIA DE CÁLCULO Y ESQUEMA UNILINEAL'),
-    h2('5.1 Cálculo justificativo'),
-    dataTable(
-      [
-        { label: 'Circuito', w: 2226 }, { label: 'Potencia (W)', w: 1400 }, { label: 'Corriente (A)', w: 1400 },
-        { label: 'Conductor (mm²)', w: 1500 }, { label: 'Protección', w: 1400 }, { label: 'ΔV (%)', w: 1100 },
-      ],
-      circuitos.map(c => [c.name, val(c.powerW, ''), val(c.currentA, ''), c.conductorMm2 ?? '', c.protection ?? '', val(c.voltageDropPct, '')]),
-      'No se registró memoria de cálculo.',
-    ),
-    h2('5.2 Esquema unilineal'),
-    schemaImage
-      ? new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 160 }, children: [new ImageRun({ data: schemaImage.data, transformation: { width: 500, height: 300 }, type: schemaImage.type })] })
-      : new Paragraph({ children: [placeholder('[No se cargó un esquema unilineal.')] }),
-    h2('5.3 Cálculos adjuntos'),
-    calcImage
-      ? new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 160 }, children: [new ImageRun({ data: calcImage.data, transformation: { width: 500, height: 300 }, type: calcImage.type })] })
-      : new Paragraph({ children: [placeholder('[No se cargó una imagen de cálculos.')] }),
-  ];
-}
-
-function testsByCategory(tests: TestExt[], category: TestExt['category']): TestExt[] {
-  return tests.filter(t => t.category === category);
-}
-
-function buildEnsayos(report: Report): (Paragraph | Table)[] {
-  const tests = report.tests as TestExt[];
-  const continuidad = testsByCategory(tests, 'continuidad');
-  const aislacion = testsByCategory(tests, 'aislacion');
-  const tierra = testsByCategory(tests, 'tierra');
-  const diferencial = testsByCategory(tests, 'diferencial');
-  const luxometria = testsByCategory(tests, 'luxometria');
-  const sinCategoria = tests.filter(t => !t.category);
-  const r = report as ReportExt;
-
-  const out: (Paragraph | Table)[] = [
-    h1('6. PRUEBAS Y ENSAYOS'),
-    h2('6.1 Continuidad de conductores'),
-    new Paragraph({
-      spacing: { after: 100 },
-      children: [new TextRun({ text: 'Ensayo realizado con fuente de 4 V a 24 V en vacío, en corriente continua o alterna, con intensidad mínima de 0,2 A.' })],
-    }),
-    dataTable(
-      [{ label: 'Circuito ensayado', w: 3026 }, { label: 'Valor medido (Ω)', w: 2000 }, { label: 'Criterio', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      continuidad.map(t => [t.label, val(t.value, ''), t.criterion ?? '', t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
-    ),
-    h2('6.2 Resistencia de aislación'),
-    dataTable(
-      [{ label: 'Circuito / tablero', w: 3026 }, { label: 'Tensión de ensayo (V)', w: 2000 }, { label: 'Valor medido (MΩ)', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      aislacion.map(t => [t.label, t.unit ?? '', val(t.value, ''), t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
-    ),
-    h2('6.3 Resistencia de puesta a tierra'),
-    campo('Valor medido:', r.groundingResistanceOhm, '[__] Ω'),
-    campo('Instrumento:', r.groundingInstrument, '[Marca / modelo]'),
-    campo('Método:', r.groundingMethod, 'Caída de potencial, configuración de tres electrodos'),
-    campo('Distancia electrodo C:', r.groundingDistanceC, '[__] m'),
-    campo('Distancia electrodo P (62 %):', r.groundingDistanceP, '[__] m'),
-    campo('Tipo de terreno / condición:', r.groundingSoil, '[__]'),
-    h2('6.4 Protecciones diferenciales'),
-    dataTable(
-      [{ label: 'Tablero / circuito', w: 3026 }, { label: 'IΔn (mA)', w: 2000 }, { label: 'Tiempo de disparo (ms)', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      diferencial.map(t => [t.label, t.unit ?? '', val(t.value, ''), t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
-    ),
-    h2('6.5 Medición de niveles de iluminación (luxometría)'),
-    dataTable(
-      [{ label: 'Recinto', w: 3026 }, { label: 'Lux medidos', w: 2000 }, { label: 'Lux exigidos', w: 2000 }, { label: 'Resultado', w: 2000 }],
-      luxometria.map(t => [t.label, val(t.value, ''), t.criterion ?? '', t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']),
-    ),
-  ];
-
-  if (sinCategoria.length) {
-    out.push(h2('6.6 Otros ensayos registrados'));
-    out.push(dataTable(
-      [{ label: 'Ensayo', w: 3526 }, { label: 'Valor', w: 2500 }, { label: 'Estado', w: 3000 }],
-      sinCategoria.map(t => [t.label, `${val(t.value, '')} ${t.unit ?? ''}`.trim(), t.status.replace('_', ' ')]),
-    ));
-  }
-
-  return out;
-}
-
-async function loadImage(url: string): Promise<{ data: Uint8Array; dataUrl: string; type: 'png' | 'jpg' } | null> {
-  try {
-    const response = await fetch(url);
-    if (!response.ok) return null;
-    const blob = await response.blob();
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-    return {
-      data: new Uint8Array(await blob.arrayBuffer()),
-      dataUrl,
-      type: blob.type.includes('png') ? 'png' : 'jpg',
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function buildRegistroFotografico(report: Report): Promise<(Paragraph | Table)[]> {
-  const out: (Paragraph | Table)[] = [
-    h1('7. REGISTRO FOTOGRÁFICO'),
-    new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: 'Cada imagen debe ir acompañada de su descripción, fecha y ubicación.' })] }),
-  ];
-  const photos = report.photos.slice().sort((a, b) => a.order - b.order);
-  const half = CONTENT_W / 2;
-
-  if (!photos.length) {
-    out.push(new Paragraph({ children: [placeholder('No se registraron fotografías.')] }));
-    return out;
-  }
-
-  for (let index = 0; index < photos.length; index += 2) {
-    const pair = photos.slice(index, index + 2);
-    const cells: TableCell[] = [];
-    for (const [offset, photo] of pair.entries()) {
-      const image = await loadImage(photo.url);
-      cells.push(new TableCell({
+  switch (key) {
+    case 'generalidades': {
+      if (report.type === 'imagenes') return [title, keyValueTable(generalRows(d)), spacer(), para(report.objective || '')];
+      return [
+        title,
+        h2(`${n}.1 Objetivo del informe`), para(report.objective || '', '[Objetivo del informe]'),
+        h2(`${n}.2 Alcance`), para(report.scope || '', '[Alcance]'),
+        h2(`${n}.3 Antecedentes del cliente y de la instalación`), keyValueTable(generalRows(d)),
+        h2(`${n}.4 Normas y estándares aplicables`),
+        bullet('Ley General de Servicios Eléctricos y normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).'),
+        ...report.norms.map(norm => bullet(norm)),
+      ];
+    }
+    case 'instrumentos': {
+      const inst = report.instruments.filter(i => i.selected);
+      return [
+        title,
+        para('Se deja constancia de los instrumentos empleados y de su certificado de calibración vigente.'),
+        dataTable(
+          [{ label: 'Instrumento', w: 2700 }, { label: 'Marca / modelo', w: 2400 }, { label: 'N° de serie', w: 1970 }, { label: 'Calibración', w: 2000 }],
+          inst.map(i => [i.name, i.model, i.serialNumber || '', formatDateCL(i.calibrationDate)]),
+          'No se registraron instrumentos.',
+        ),
+      ];
+    }
+    case 'inspeccion': {
+      const out: (Paragraph | Table)[] = [title];
+      out.push(h2(`${n}.1 Descripción del inmueble y de la instalación existente`), para(det.buildingDescription || '', '[Descripción del inmueble, pisos, ubicación del empalme y tableros.]'));
+      out.push(h2(`${n}.2 Planta o imagen de emplazamiento`), imageParagraph(d.plant, 560, 360, '[No se cargó una planta o imagen de emplazamiento.]'));
+      out.push(h2(`${n}.3 Observaciones`));
+      out.push(para('Cada hallazgo indica la exigencia normativa incumplida y su nivel de criticidad.'));
+      const cols = [{ label: 'N°', w: 600 }, { label: 'Observación / hallazgo', w: 5070 }, { label: 'Norma de referencia', w: 2000 }, { label: 'Criticidad', w: 1400 }];
+      if (report.type === 'inicial' && report.observations.some(o => o.group)) {
+        const groups = Array.from(new Set(report.observations.map(o => o.group || 'General')));
+        groups.forEach(g => {
+          out.push(new Paragraph({ spacing: { before: 160, after: 80 }, children: [new TextRun({ text: g, bold: true, color: '1F3864' })] }));
+          out.push(dataTable(cols, observationRows(report.observations.filter(o => (o.group || 'General') === g)), '', severityColor));
+        });
+      } else {
+        out.push(dataTable(cols, observationRows(report.observations), 'No se registraron observaciones.', severityColor));
+      }
+      return out;
+    }
+    case 'trabajos':
+      return [
+        title,
+        para(report.type === 'inicial' ? 'Trabajos necesarios para normalizar la instalación según las observaciones indicadas.' : `Detalle de las intervenciones realizadas para levantar las observaciones señaladas en el punto ${sectionNumber(d, 'inspeccion')}.`),
+        dataTable([{ label: 'N°', w: 600 }, { label: 'Descripción del trabajo', w: 5270 }, { label: 'Grupo', w: 1700 }, { label: 'Estado', w: 1500 }], worksRows(report), 'No se registraron trabajos.'),
+        h2(`${n}.1 Materiales principales utilizados`),
+        para(det.materialsPrincipales || '', '[Marca, sección de conductores, capacidad de protecciones y certificación SEC de cada material.]'),
+      ];
+    case 'memoria': {
+      const loads = det.loadCircuits?.length ? summarizeLoads(det.loadCircuits) : null;
+      return [
+        title,
+        h2(`${n}.1 Cuadro de cargas y cálculo justificativo`),
+        dataTable(
+          [{ label: 'Circuito', w: 2470 }, { label: 'Fases', w: 700 }, { label: 'Potencia (W)', w: 1200 }, { label: 'Corriente (A)', w: 1200 }, { label: 'Conductor (mm²)', w: 1300 }, { label: 'Protección', w: 1100 }, { label: 'ΔV (%)', w: 1100 }],
+          loadRows(report),
+          'No se registró cuadro de cargas.',
+        ),
+        ...(loads && loads.totalW ? [para(`Potencia total instalada: ${loads.totalW.toLocaleString('es-CL')} W (${loads.totalKw.toFixed(2).replace('.', ',')} kW). Corriente de diseño I = P / (V·cos φ) con V = 220 V monofásico y I = P / (√3·380 V·cos φ) trifásico; caída de tensión con ρ Cu = 0,018 Ω·mm²/m, límite 3 %.`)] : []),
+        h2(`${n}.2 Esquema unilineal`),
+        imageParagraph(d.schema, 600, 420, '[No se cargó un esquema unilineal.]'),
+        ...(d.calc ? [h2(`${n}.3 Cálculos adjuntos`), imageParagraph(d.calc, 600, 420, '')] : []),
+      ];
+    }
+    case 'ensayos': {
+      const out: (Paragraph | Table)[] = [title];
+      const types: TestType[] = ['continuidad', 'aislacion', 'tierra', 'bucle', 'diferencial'];
+      types.forEach((type, i) => {
+        const rows = testsOf(report, type);
+        out.push(h2(`${n}.${i + 1} ${TEST_LABELS[type]}`), para(TEST_METHOD_TEXT[type]));
+        out.push(dataTable(
+          [{ label: 'Circuito / punto de medición', w: 3070 }, { label: 'Valor medido', w: 2000 }, { label: 'Criterio', w: 2200 }, { label: 'Resultado', w: 1800 }],
+          rows.map(t => [t.circuit || t.label, t.value ? `${t.value} ${t.unit}` : '—', criterionLabel(t), resultLabel(t)]),
+          'Ensayo no registrado.',
+          resultColor,
+        ));
+        if (type === 'tierra' && (det.groundingMethod || det.groundingDistanceC || det.groundingSoil)) {
+          out.push(spacer(), keyValueTable([
+            ['Método', det.groundingMethod || 'Caída de potencial, configuración de tres electrodos'],
+            ['Distancia electrodo C', det.groundingDistanceC ? `${det.groundingDistanceC} m` : ''],
+            ['Distancia electrodo P (62 %)', det.groundingDistanceP ? `${det.groundingDistanceP} m` : ''],
+            ['Tipo de terreno / condición', det.groundingSoil || ''],
+          ]));
+        }
+      });
+      return out;
+    }
+    case 'fotos': {
+      const out: (Paragraph | Table)[] = [title];
+      if (!d.photos.length) return [...out, para('', 'No se registraron fotografías.')];
+      const half = CONTENT_W / 2;
+      for (let i = 0; i < d.photos.length; i += 2) {
+        const pair = d.photos.slice(i, i + 2);
+        const cells = pair.map((p, k) => new TableCell({
+          width: { size: half, type: WidthType.DXA },
+          margins: { top: 80, bottom: 80, left: 80, right: 80 },
+          children: [
+            imageParagraph(p.image, 280, 210, '(Imagen no disponible)'),
+            new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `FOTO N° ${i + k + 1}${p.caption ? ` – ${p.caption.toUpperCase()}` : ''}`, bold: true, size: 17 })] }),
+          ],
+        }));
+        while (cells.length < 2) cells.push(new TableCell({ width: { size: half, type: WidthType.DXA }, children: [new Paragraph('')] }));
+        out.push(new Table({ width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: [half, half], borders: allBorders, rows: [new TableRow({ cantSplit: true, children: cells })] }));
+      }
+      return out;
+    }
+    case 'conclusiones':
+      return [
+        title,
+        ...d.conclusions.split('\n').filter(Boolean).map(p => para(p)),
+        h2(`${n}.1 Recomendaciones y trabajos pendientes`),
+        ...d.recommendations.map(r => bullet(r)),
+      ];
+    case 'declaracion':
+      return [title, para('Se deja constancia de que las observaciones y trabajos señalados en el presente informe corresponden al estado verificado de la instalación a la fecha de inspección. La ejecución o postergación de las mejoras indicadas, así como el uso posterior de la instalación, son de responsabilidad del propietario o mandante, conforme a la normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).')];
+    case 'firmas': {
+      const half = CONTENT_W / 2;
+      const sign = (img: LoadedImage | null, name: string, roles: string[]) => new TableCell({
         width: { size: half, type: WidthType.DXA },
         children: [
-          ...(image
-            ? [new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data: image.data, transformation: { width: 245, height: 165 }, type: image.type })] })]
-            : [new Paragraph({ alignment: AlignmentType.CENTER, children: [placeholder('(Imagen)')] })]),
-          new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `Foto N° ${index + offset + 1} – ${photo.caption || '[Descripción]'}`, size: 18 })] }),
+          img ? imageParagraph(img, 180, 70, '') : new Paragraph({ spacing: { before: 700 }, children: [] }),
+          cellPara([new TextRun({ text: '______________________________' })], AlignmentType.CENTER),
+          cellPara([new TextRun({ text: name || '[Nombre]', bold: true })], AlignmentType.CENTER),
+          ...roles.filter(Boolean).map(role => cellPara([new TextRun({ text: role, size: 18 })], AlignmentType.CENTER)),
         ],
-      }));
+      });
+      return [
+        title, spacer(),
+        new Table({
+          width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: [half, half],
+          borders: { top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' } },
+          rows: [new TableRow({ children: [
+            sign(d.signature, issuer.personName, [issuer.licenseClass && `Instalador Eléctrico Clase ${issuer.licenseClass}`, issuer.personRut && `RUT ${issuer.personRut}`, issuer.companyName].filter(Boolean) as string[]),
+            sign(null, det.reviewerName || '', [det.reviewerRole || 'Revisor / mandante']),
+          ] })],
+        }),
+      ];
     }
-    while (cells.length < 2) cells.push(new TableCell({ width: { size: half, type: WidthType.DXA }, children: [new Paragraph('')] }));
-    out.push(new Table({ width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: [half, half], borders: allBorders, rows: [new TableRow({ children: cells })] }));
   }
-  return out;
 }
 
-function buildCierre(report: Report, creator: ExportCreator): (Paragraph | Table)[] {
-  const r = report as ReportExt;
-  const half = CONTENT_W / 2;
-  return [
-    h1('8. CONCLUSIONES'),
-    new Paragraph({ children: [r.conclusions ? new TextRun({ text: r.conclusions }) : placeholder('[Resumen del estado de la instalación una vez ejecutados los trabajos y resultado global de los ensayos.]')] }),
-    h2('8.1 Trabajos pendientes / recomendaciones'),
-    ...(r.recommendations?.length
-      ? r.recommendations.map(t => bullet(t))
-      : report.worksPending.length
-        ? report.worksPending.map(item => bullet(item.text))
-        : [bullet('[Recomendación]', true)]),
-    h1('9. DECLARACIÓN DE RESPONSABILIDAD'),
-    new Paragraph({ children: [new TextRun({
-      text: 'Se deja constancia de que las observaciones y trabajos señalados en el presente informe corresponden al estado verificado de la instalación a la fecha de inspección. La ejecución o postergación de las mejoras indicadas, así como el uso posterior de la instalación, son de responsabilidad del propietario o mandante, conforme a la normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).',
-    })] }),
-    h1('10. FIRMAS'),
-    spacer(), spacer(), spacer(),
-    new Table({
-      width: { size: CONTENT_W, type: WidthType.DXA },
-      columnWidths: [half, half],
-      borders: allBorders,
-      rows: [new TableRow({
-        children: [
-          cell([
-            spacer(),
-            cellPara([new TextRun({ text: '_______________________________' })], { align: AlignmentType.CENTER }),
-            cellPara([new TextRun({ text: creator.name || '[Nombre del instalador]', bold: true })], { align: AlignmentType.CENTER }),
-            cellPara([new TextRun({ text: `Instalador Eléctrico Clase ${creator.licenseClass || '[ ]'} – N° SEC ${creator.rut || '[ ]'}`, size: 18 })], { align: AlignmentType.CENTER }),
-          ], { width: half }),
-          cell([
-            spacer(),
-            cellPara([new TextRun({ text: '_______________________________' })], { align: AlignmentType.CENTER }),
-            cellPara([new TextRun({ text: r.reviewerName || '[Nombre del revisor / mandante]', bold: true })], { align: AlignmentType.CENTER }),
-            cellPara([new TextRun({ text: r.reviewerRole || '[Cargo]', size: 18 })], { align: AlignmentType.CENTER }),
-          ], { width: half }),
-        ],
-      })],
-    }),
-    new Paragraph({ children: [new PageBreak()] }),
-    h1('ANEXOS'),
-    bullet('Anexo A: Certificados de calibración de instrumentos.'),
-    bullet('Anexo B: Certificados de materiales y protecciones (SEC).'),
-    bullet('Anexo C: Planos y esquema unilineal en tamaño original.'),
-    bullet('Anexo D: Declaración de instalación eléctrica (TE-1 / TE-2), cuando corresponda.'),
-    bullet('Anexo E: Registro fotográfico ampliado.'),
-  ];
-}
+async function buildDocx(d: PreparedData): Promise<Blob> {
+  const { report, issuer } = d;
+  const children: (Paragraph | Table)[] = [...docxCover(d)];
+  if (d.options.includeIndex && report.type !== 'imagenes') children.push(...docxIndex(d));
+  d.plan.forEach(({ key }, i) => {
+    if (i > 0 && (key === 'ensayos' || key === 'fotos' || key === 'memoria')) children.push(pageBreak());
+    children.push(...docxSection(d, key));
+  });
 
-function buildHeaderFooter(report: Report): { header: Header; footer: Footer } {
-  const r = report as ReportExt;
-  return {
-    header: new Header({
-      children: [new Paragraph({
-        alignment: AlignmentType.RIGHT,
-        border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: GRIS, space: 4 } },
-        children: [new TextRun({ text: `Informe técnico de verificación eléctrica – ${reportTitle(report)} – Rev. ${r.revisionNumber ?? '00'}`, color: GRIS, size: 18 })],
-      })],
-    }),
-    footer: new Footer({
-      children: [new Paragraph({
-        alignment: AlignmentType.CENTER,
-        children: [
-          new TextRun({ text: 'Página ', color: GRIS, size: 18 }),
-          new TextRun({ children: [PageNumber.CURRENT], color: GRIS, size: 18 }),
-          new TextRun({ text: ' de ', color: GRIS, size: 18 }),
-          new TextRun({ children: [PageNumber.TOTAL_PAGES], color: GRIS, size: 18 }),
-        ],
-      })],
-    }),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Export DOCX
-// ---------------------------------------------------------------------------
-
-async function exportDocx(report: Report, creator: ExportCreator, options: ExportOptions): Promise<void> {
-  const children: (Paragraph | Table)[] = [
-    ...(await buildCover(report, creator)),
-    ...(options.includeIndex ? buildIndex(report, creator) : []),
-    ...buildGeneralidades(report, creator),
-    ...buildInstrumentos(report),
-    ...(await buildInspeccion(report)),
-    ...buildTrabajos(report),
-  ];
-
-  if (report.type !== 'imagenes') {
-    children.push(...(await buildMemoriaCalculo(report)));
-  }
-  if (report.type === 'verificacion') {
-    children.push(new Paragraph({ children: [new PageBreak()] }));
-    children.push(...buildEnsayos(report));
-  }
-
-  children.push(new Paragraph({ children: [new PageBreak()] }));
-  children.push(...(await buildRegistroFotografico(report)));
-  children.push(...buildCierre(report, creator));
-
-  const { header, footer } = buildHeaderFooter(report);
+  const header = new Header({
+    children: [new Paragraph({
+      border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: GRIS, space: 4 } },
+      tabStops: [{ type: 'right' as const, position: CONTENT_W }],
+      children: [
+        new TextRun({ text: issuer.companyName, bold: true, color: AZUL, size: 16 }),
+        new TextRun({ text: `\t${reportTitle(report)} – Rev. ${report.details?.revisionNumber || '00'}`, color: GRIS, size: 16 }),
+      ],
+    })],
+  });
+  const footer = new Footer({
+    children: [new Paragraph({
+      alignment: AlignmentType.CENTER,
+      children: [
+        new TextRun({ text: 'Página ', color: GRIS, size: 16 }),
+        new TextRun({ children: [PageNumber.CURRENT], color: GRIS, size: 16 }),
+        new TextRun({ text: ' de ', color: GRIS, size: 16 }),
+        new TextRun({ children: [PageNumber.TOTAL_PAGES], color: GRIS, size: 16 }),
+      ],
+    })],
+  });
 
   const document = new Document({
+    creator: issuer.companyName,
+    title: reportTitle(report),
     styles: {
-      default: { document: { run: { font: 'Calibri', size: 22 }, paragraph: { spacing: { line: 276, after: 120 } } } },
+      default: { document: { run: { font: 'Calibri', size: 21 }, paragraph: { spacing: { line: 276, after: 100 } } } },
       paragraphStyles: [
         { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { bold: true, color: AZUL, size: 28 } },
         { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { bold: true, color: AZUL, size: 24 } },
       ],
     },
-    numbering: bulletsConfig(),
+    numbering: { config: [{ reference: 'vinetas', levels: [{ level: 0, format: LevelFormat.BULLET, text: '•', alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 720, hanging: 360 } } } }] }] },
     features: { updateFields: true },
     sections: [{
-      properties: {
-        page: {
-          size: { width: A4_WIDTH_TWIP, height: A4_HEIGHT_TWIP },
-          margin: { top: 1200, right: 1418, bottom: 1200, left: 1418 },
-        },
-      },
-      headers: { default: header },
-      footers: { default: footer },
+      properties: { titlePage: true, page: { size: { width: 11906, height: 16838 }, margin: { top: 1200, right: 1418, bottom: 1200, left: 1418 } } },
+      headers: { default: header, first: new Header({ children: [] }) },
+      footers: { default: footer, first: new Footer({ children: [] }) },
       children,
     }],
   });
-
-  const blob = await Packer.toBlob(document);
-  saveAs(blob, `${cleanFilename(options.filename)}.docx`);
+  return Packer.toBlob(document);
 }
 
 // ---------------------------------------------------------------------------
-// Export PDF (misma estructura de secciones, con jsPDF)
+// PDF
 // ---------------------------------------------------------------------------
 
-function addPdfText(pdf: jsPDF, text: string, y: number, opts: { italic?: boolean; gray?: boolean; size?: number; align?: 'left' | 'center'; color?: [number, number, number] } = {}): number {
-  const pageWidth = pdf.internal.pageSize.getWidth();
-  pdf.setFont('helvetica', opts.italic ? 'italic' : 'normal');
-  pdf.setFontSize(opts.size ?? 10);
-  const color = opts.color ?? (opts.gray ? [130, 130, 130] : [0, 0, 0]);
-  pdf.setTextColor(color[0], color[1], color[2]);
-  const lines = pdf.splitTextToSize(text, pageWidth - 28) as string[];
-  for (const line of lines) {
-    if (y > 278) { pdf.addPage(); y = 18; }
-    const x = opts.align === 'center' ? pageWidth / 2 : 14;
-    pdf.text(line, x, y, { align: opts.align === 'center' ? 'center' : 'left' });
-    y += 6;
-  }
-  pdf.setTextColor(0, 0, 0);
-  return y;
-}
+type RGB = [number, number, number];
+const BLUE: RGB = [31, 78, 121];
+const INK: RGB = [33, 37, 41];
+const GREY: RGB = [120, 120, 120];
 
-function pdfHeading(pdf: jsPDF, text: string, y: number, level: 1 | 2 = 1): number {
-  if (y > 260) { pdf.addPage(); y = 18; }
-  pdf.setTextColor(31, 78, 121);
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(level === 1 ? 13 : 11);
-  y = addPdfText(pdf, text, y, { size: level === 1 ? 13 : 11, color: [31, 78, 121] });
-  if (level === 1) {
-    pdf.setDrawColor(31, 78, 121);
-    pdf.line(14, y, 196, y);
-  }
-  pdf.setTextColor(0, 0, 0);
-  return y + 5;
-}
+class PdfWriter {
+  pdf = makePdfUnicodeSafe(new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' }));
+  y = 22;
+  readonly W = 210;
+  readonly M = 16;
+  readonly bottom = 280;
+  toc: { title: string; page: number; level: 1 | 2 }[] = [];
 
-function pdfTable(pdf: jsPDF, headers: string[], rows: string[][], y: number, emptyMessage = 'No se registraron datos.'): number {
-  const width = 182 / headers.length;
-  const rowHeight = (items: string[]) => {
-    pdf.setFontSize(7);
-    return Math.max(9, ...items.map(item => (pdf.splitTextToSize(item || '', width - 3) as string[]).length * 3.8 + 4));
-  };
-  const draw = (items: string[], header: boolean) => {
-    let x = 14;
-    const height = rowHeight(items);
-    pdf.setFont('helvetica', header ? 'bold' : 'normal');
-    pdf.setFontSize(7);
-    items.forEach((item) => {
-      pdf.setFillColor(header ? 233 : 255, header ? 238 : 255, header ? 244 : 255);
-      pdf.rect(x, y, width, height, header ? 'FD' : 'S');
-      pdf.text(pdf.splitTextToSize(item || '', width - 3) as string[], x + 1.5, y + 4.5);
-      x += width;
+  get width() { return this.W - 2 * this.M; }
+  page() { return this.pdf.getNumberOfPages(); }
+  newPage() { this.pdf.addPage(); this.y = 22; }
+  ensure(h: number) { if (this.y + h > this.bottom) this.newPage(); }
+
+  text(text: string, opts: { size?: number; bold?: boolean; italic?: boolean; color?: RGB; align?: 'left' | 'center' | 'justify'; indent?: number; lineH?: number } = {}) {
+    const size = opts.size ?? 9.5;
+    const lineH = opts.lineH ?? size * 0.48;
+    this.pdf.setFont('helvetica', opts.bold && opts.italic ? 'bolditalic' : opts.bold ? 'bold' : opts.italic ? 'italic' : 'normal');
+    this.pdf.setFontSize(size);
+    this.pdf.setTextColor(...(opts.color ?? INK));
+    const indent = opts.indent ?? 0;
+    const lines = this.pdf.splitTextToSize(text, this.width - indent) as string[];
+    lines.forEach(line => {
+      this.ensure(lineH);
+      if (opts.align === 'center') this.pdf.text(line, this.W / 2, this.y, { align: 'center' });
+      else this.pdf.text(line, this.M + indent, this.y);
+      this.y += lineH;
     });
-    y += height;
-  };
-  draw(headers, true);
-  if (!rows.length) {
-    y = addPdfText(pdf, emptyMessage, y + 2, { italic: true, gray: true });
-    return y + 2;
   }
-  rows.forEach((row) => {
-    if (y + rowHeight(row) > 282) { pdf.addPage(); y = 18; draw(headers, true); }
-    draw(row, false);
-  });
-  return y + 4;
+
+  h1(title: string) {
+    this.ensure(22);
+    this.y += 3;
+    this.toc.push({ title, page: this.page(), level: 1 });
+    this.text(title, { size: 13, bold: true, color: BLUE });
+    this.pdf.setDrawColor(...BLUE);
+    this.pdf.setLineWidth(0.5);
+    this.pdf.line(this.M, this.y - 2.5, this.W - this.M, this.y - 2.5);
+    this.y += 3;
+  }
+
+  h2(title: string) {
+    this.ensure(16);
+    this.y += 2;
+    this.toc.push({ title, page: this.page(), level: 2 });
+    this.text(title, { size: 10.5, bold: true, color: BLUE });
+    this.y += 1;
+  }
+
+  bullet(text: string) {
+    this.pdf.setFont('helvetica', 'normal');
+    this.ensure(5);
+    this.pdf.setTextColor(...INK);
+    this.pdf.text('•', this.M + 2, this.y);
+    this.text(text, { indent: 6 });
+  }
+
+  table(cols: { label: string; w: number }[], rows: string[][], emptyMessage: string, colorize?: (row: string[], col: number) => RGB | undefined) {
+    const total = cols.reduce((s, c) => s + c.w, 0);
+    const widths = cols.map(c => (c.w / total) * this.width);
+    const fontSize = 8;
+    const lineH = 3.6;
+    const heightOf = (cells: string[]) => {
+      this.pdf.setFontSize(fontSize);
+      return Math.max(...cells.map((c, i) => (this.pdf.splitTextToSize(c || '', widths[i] - 3) as string[]).length)) * lineH + 3;
+    };
+    const drawRow = (cells: string[], header: boolean) => {
+      const h = heightOf(cells);
+      let x = this.M;
+      cells.forEach((c, i) => {
+        if (header) { this.pdf.setFillColor(220, 230, 241); this.pdf.rect(x, this.y, widths[i], h, 'F'); }
+        this.pdf.setDrawColor(190, 190, 190);
+        this.pdf.setLineWidth(0.2);
+        this.pdf.rect(x, this.y, widths[i], h, 'S');
+        this.pdf.setFont('helvetica', header ? 'bold' : 'normal');
+        this.pdf.setFontSize(fontSize);
+        this.pdf.setTextColor(...(header ? [31, 56, 100] as RGB : colorize?.(cells, i) ?? INK));
+        this.pdf.text(this.pdf.splitTextToSize(c || '', widths[i] - 3) as string[], x + 1.5, this.y + 3.8);
+        x += widths[i];
+      });
+      this.y += h;
+    };
+    this.ensure(heightOf(cols.map(c => c.label)) + 8);
+    drawRow(cols.map(c => c.label), true);
+    if (!rows.length) {
+      this.y += 4;
+      this.text(emptyMessage, { italic: true, color: GREY, size: 8.5 });
+      this.y += 1;
+      return;
+    }
+    rows.forEach(row => {
+      if (this.y + heightOf(row) > this.bottom) { this.newPage(); drawRow(cols.map(c => c.label), true); }
+      drawRow(row, false);
+    });
+    this.y += 4;
+  }
+
+  keyValue(rows: [string, string][]) {
+    this.table([{ label: 'Antecedente', w: 38 }, { label: 'Detalle', w: 62 }], rows.map(([k, v]) => [k, v || 'Sin especificar']), '');
+  }
+
+  image(img: LoadedImage | null, maxW: number, maxH: number, fallback: string, x?: number) {
+    if (!img) { this.text(fallback, { italic: true, color: GREY, size: 8.5 }); return; }
+    const size = fitInside(img.width, img.height, maxW, maxH);
+    this.ensure(size.height + 4);
+    this.pdf.addImage(img.dataUrl, img.type === 'png' ? 'PNG' : 'JPEG', x ?? (this.W - size.width) / 2, this.y, size.width, size.height, undefined, 'FAST');
+    this.y += size.height + 4;
+  }
 }
 
-function pdfIndex(pdf: jsPDF, report: Report, y: number): number {
-  const entries = [
-    '1. GENERALIDADES',
-    '2. INSTRUMENTOS UTILIZADOS',
-    '3. INSPECCIÓN INICIAL',
-    '4. TRABAJOS EJECUTADOS',
-    ...(report.type !== 'imagenes' ? ['5. MEMORIA DE CÁLCULO Y ESQUEMA UNILINEAL'] : []),
-    ...(report.type === 'verificacion' ? ['6. PRUEBAS Y ENSAYOS'] : []),
-    '7. REGISTRO FOTOGRÁFICO',
-    '8. CONCLUSIONES',
-    '9. DECLARACIÓN DE RESPONSABILIDAD',
-    '10. FIRMAS',
-    'ANEXOS',
-  ];
-  return entries.reduce((currentY, entry, index) => addPdfText(pdf, `${entry} ........................................................ ${index + 4}`, currentY), y);
-}
+const pdfSeverity = (row: string[], col: number): RGB | undefined => (col === 3 ? (row[3] === 'Alta' ? [192, 0, 0] : row[3] === 'Media' ? [178, 107, 0] : undefined) : undefined);
+const pdfResult = (row: string[], col: number): RGB | undefined => (col === row.length - 1 ? (row[col] === 'Conforme' ? [46, 125, 50] : row[col] === 'No conforme' ? [192, 0, 0] : undefined) : undefined);
 
-async function exportPdf(report: Report, creator: ExportCreator, options: ExportOptions): Promise<void> {
-  const r = report as ReportExt;
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  let y = 34;
-  const blue: [number, number, number] = [31, 78, 121];
-  y = addPdfText(pdf, reportTypeLabel(report.type), y, { size: 16, align: 'center', color: blue });
-  y = addPdfText(pdf, 'INSTALACIÓN ELÉCTRICA', y + 2, { size: 13, align: 'center', color: blue });
-  y = addPdfText(pdf, reportTitle(report).toUpperCase(), y + 14, { size: 12, align: 'center' });
-  y = addPdfText(pdf, `${ubicacion(report) || '[Dirección – Comuna – Región]'}`, y + 4, { align: 'center' });
-  y = addPdfText(pdf, `Coordenadas geográficas: ${coordenadasGeograficas(report) || '[Latitud ; Longitud]'}`, y, { align: 'center' });
-  y = addPdfText(pdf, (report.installationType || '[Tipo de instalación]').toUpperCase(), y + 8, { align: 'center', italic: true });
-  if (report.coverPhotoUrl) {
-    const coverImage = await loadImage(report.coverPhotoUrl);
-    if (coverImage) {
-      if (y > 145) { pdf.addPage(); y = 20; }
-      pdf.addImage(coverImage.dataUrl, coverImage.type === 'png' ? 'PNG' : 'JPEG', 25, y + 4, 160, 90, undefined, 'FAST');
-      y += 98;
-    }
-  } else {
-    y = addPdfText(pdf, '[Fotografía de fachada principal]', y + 8, { italic: true, gray: true, align: 'center' });
-  }
-  y += 12;
-  y = pdfTable(pdf, ['Fecha', 'Revisión', 'Preparado por', 'Revisado / V°B°'], [[
-    val(report.date, '[DD.MM.AAAA]'),
-    `Rev. ${r.revisionNumber ?? '00'}`,
-    val(creator.name, '[Nombre]'),
-    r.reviewerName || '[Nombre]',
-  ]], y);
-  y = addPdfText(pdf, `Instalador Eléctrico Clase ${creator.licenseClass || '[ ]'} / N° SEC: ${creator.rut || '[ ]'}`, y + 2, { align: 'center', italic: true });
+function pdfSection(w: PdfWriter, d: PreparedData, key: SectionKey) {
+  const { report, issuer } = d;
+  const n = sectionNumber(d, key);
+  const det = report.details ?? {};
+  w.h1(sectionTitle(d, key));
 
-  pdf.addPage();
-  y = 18;
-
-  if (options.includeIndex) {
-    y = pdfHeading(pdf, 'CONTROL DE REVISIONES', y);
-    y = pdfTable(pdf, ['Rev.', 'Fecha', 'Descripción del cambio', 'Elaboró', 'Revisó'], [['00', report.date || '', 'Emisión inicial del informe', creator.name || '', '']], y);
-    y = pdfHeading(pdf, 'ÍNDICE', y + 4);
-    y = pdfIndex(pdf, report, y);
-    pdf.addPage();
-    y = 18;
-  }
-
-  y = pdfHeading(pdf, '1. GENERALIDADES', y + 6);
-  y = pdfHeading(pdf, '1.1 Objetivo del informe', y, 2);
-  y = addPdfText(pdf, r.objective || '[Indicar el propósito del informe]', y, { italic: !r.objective, gray: !r.objective });
-  y = pdfHeading(pdf, '1.2 Alcance', y + 4, 2);
-  y = addPdfText(pdf, r.scope || '[Describir qué recintos, tableros y circuitos quedan comprendidos en la verificación.]', y, { italic: !r.scope, gray: !r.scope });
-  y = pdfHeading(pdf, '1.3 Antecedentes del cliente y de la instalación', y + 4, 2);
-  y = addPdfText(pdf, `Propietario / mandante: ${val(report.client)}`, y);
-  y = addPdfText(pdf, `RUT: ${val(report.clientRut)}`, y);
-  y = addPdfText(pdf, `Dirección: ${ubicacion(report) || NA}`, y);
-  y = addPdfText(pdf, `N° de empalme / cliente distribuidora: ${val(r.meterNumber)}`, y);
-  y = addPdfText(pdf, `Empresa distribuidora: ${val(r.distributorCompany)}`, y);
-  y = addPdfText(pdf, `Tipo de empalme: ${val(r.supplyType)}`, y);
-  y = addPdfText(pdf, `Nivel de tensión: ${val(r.voltageLevel, 'Baja tensión')}`, y);
-  y = addPdfText(pdf, `Potencia instalada estimada: ${val(r.installedPowerKw)}`, y);
-  y = addPdfText(pdf, `Fecha de inspección: ${val(report.date)}`, y);
-  y = pdfHeading(pdf, '1.4 Normas y estándares aplicables', y + 4, 2);
-  y = addPdfText(pdf, '• Ley 20.808 y normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).', y);
-  y = addPdfText(pdf, `Normas aplicables: ${report.norms.join(', ') || NA}`, y);
-
-  y = pdfHeading(pdf, '2. INSTRUMENTOS UTILIZADOS', y + 6);
-  y = pdfTable(pdf, ['Instrumento', 'Marca/Modelo', 'N° serie', 'Calibración'],
-    report.instruments.filter(i => i.selected).map((i) => {
-      const ie = i as InstrumentExt;
-      return [i.name, i.model ?? '', ie.serialNumber ?? '', i.calibrationDate ?? ''];
-    }), y, 'No se registraron instrumentos.');
-
-  y = pdfHeading(pdf, '3. INSPECCIÓN INICIAL — Observaciones', y + 6);
-  y = pdfHeading(pdf, '3.1 Descripción del inmueble y de la instalación existente', y, 2);
-  y = addPdfText(pdf, r.buildingDescription || '[Número de pisos, distribución de recintos, ubicación del empalme y tableros.]', y, { italic: !r.buildingDescription, gray: !r.buildingDescription });
-  y = pdfHeading(pdf, '3.2 Planta o imagen de emplazamiento', y + 4, 2);
-  const plantImage = report.plantPhotoUrl ? await loadImage(report.plantPhotoUrl) : null;
-  if (plantImage) {
-    if (y > 210) { pdf.addPage(); y = 18; }
-    pdf.addImage(plantImage.dataUrl, plantImage.type === 'png' ? 'PNG' : 'JPEG', 65, y, 80, 52, undefined, 'FAST');
-    y += 58;
-  } else {
-    y = addPdfText(pdf, '[No se cargó una planta o imagen de emplazamiento.]', y, { italic: true, gray: true });
-  }
-  y = pdfHeading(pdf, '3.3 Observaciones de la inspección inicial', y + 4, 2);
-  y = pdfTable(pdf, ['N°', 'Observación', 'Norma', 'Criticidad'],
-    (report.observations as ReportItemExt[]).map((o, i) => [String(i + 1), o.text, o.norm ?? '', o.severity ?? '']),
-    y, 'No se registraron observaciones.');
-
-  y = pdfHeading(pdf, '4. TRABAJOS EJECUTADOS', y + 6);
-  y = pdfTable(pdf, ['N°', 'Descripción del trabajo', 'Obs. que levanta', 'Estado'], [
-    ...itemsToRows(report.worksRealized, 'Ejecutado'),
-    ...itemsToRows(report.worksPending, 'Pendiente'),
-    ...itemsToRows(report.worksTodo, 'Por realizar'),
-  ].map((row, index) => [String(index + 1), row[0], '', row[1]]), y, 'No se registraron trabajos.');
-  y = pdfHeading(pdf, '4.1 Materiales principales utilizados', y + 4, 2);
-  y = addPdfText(pdf, r.materialsPrincipales || '[Indicar marca, sección de conductores, capacidad de protecciones y certificación SEC de cada material.]', y, { italic: !r.materialsPrincipales, gray: !r.materialsPrincipales });
-
-  if (report.type !== 'imagenes') {
-    y = pdfHeading(pdf, '5. MEMORIA DE CÁLCULO Y ESQUEMA UNILINEAL', y + 6);
-    y = pdfHeading(pdf, '5.1 Cálculo justificativo', y, 2);
-    const circuits = r.loadCircuits ?? [];
-    y = pdfTable(pdf, ['Circuito', 'Potencia (W)', 'Corriente (A)', 'Conductor (mm²)', 'Protección', 'ΔV (%)'], circuits.map(c => [c.name, val(c.powerW, ''), val(c.currentA, ''), c.conductorMm2 ?? '', c.protection ?? '', val(c.voltageDropPct, '')]), y, 'No se registró memoria de cálculo.');
-    y = pdfHeading(pdf, '5.2 Esquema unilineal', y + 4, 2);
-    const schemaImage = report.schemaUrl ? await loadImage(report.schemaUrl) : null;
-    if (schemaImage) {
-      if (y > 210) { pdf.addPage(); y = 18; }
-      pdf.addImage(schemaImage.dataUrl, schemaImage.type === 'png' ? 'PNG' : 'JPEG', 65, y, 80, 52, undefined, 'FAST');
-      y += 58;
-    } else {
-      y = addPdfText(pdf, '[No se cargó un esquema unilineal.]', y, { italic: true, gray: true });
-    }
-    y = pdfHeading(pdf, '5.3 Cálculos adjuntos', y + 4, 2);
-    const calcImage = report.calcUrl ? await loadImage(report.calcUrl) : null;
-    if (calcImage) {
-      if (y > 210) { pdf.addPage(); y = 18; }
-      pdf.addImage(calcImage.dataUrl, calcImage.type === 'png' ? 'PNG' : 'JPEG', 65, y, 80, 52, undefined, 'FAST');
-      y += 58;
-    } else {
-      y = addPdfText(pdf, '[No se cargó una imagen de cálculos.]', y, { italic: true, gray: true });
-    }
-  }
-
-  if (report.type === 'verificacion') {
-    pdf.addPage();
-    y = 18;
-    y = pdfHeading(pdf, '6. PRUEBAS Y ENSAYOS', y + 6);
-    const tests = report.tests as TestExt[];
-    const categories: Array<[string, TestExt['category'], string[]]> = [
-      ['6.1 Continuidad de conductores', 'continuidad', ['Circuito ensayado', 'Valor medido (Ω)', 'Criterio', 'Resultado']],
-      ['6.2 Resistencia de aislación', 'aislacion', ['Circuito / tablero', 'Tensión de ensayo (V)', 'Valor medido (MΩ)', 'Resultado']],
-      ['6.4 Protecciones diferenciales', 'diferencial', ['Tablero / circuito', 'IΔn (mA)', 'Tiempo de disparo (ms)', 'Resultado']],
-      ['6.5 Medición de niveles de iluminación (luxometría)', 'luxometria', ['Recinto', 'Lux medidos', 'Lux exigidos', 'Resultado']],
-    ];
-    for (const [title, category, headers] of categories) {
-      y = pdfHeading(pdf, title, y + 4, 2);
-      y = pdfTable(pdf, headers, testsByCategory(tests, category).map(t => [t.label, val(t.value, ''), t.criterion ?? t.unit ?? '', t.status === 'cumple' ? 'Conforme' : t.status === 'no_cumple' ? 'No conforme' : '']), y);
-    }
-    y = pdfHeading(pdf, '6.3 Resistencia de puesta a tierra', y + 4, 2);
-    y = addPdfText(pdf, `Valor medido: ${val(r.groundingResistanceOhm, '[__] Ω')}`, y);
-    y = addPdfText(pdf, `Instrumento: ${val(r.groundingInstrument, '[Marca / modelo]')}`, y);
-    y = addPdfText(pdf, `Método: ${val(r.groundingMethod, 'Caída de potencial, configuración de tres electrodos')}`, y);
-  }
-
-  const photos = report.photos.slice().sort((a, b) => a.order - b.order);
-  {
-    pdf.addPage();
-    y = 18;
-    y = pdfHeading(pdf, '7. REGISTRO FOTOGRÁFICO', y);
-    if (!photos.length) {
-      y = addPdfText(pdf, '[No se registraron fotografías.]', y, { italic: true, gray: true });
-    }
-    for (let index = 0; index < photos.length; index += 2) {
-      const pair = photos.slice(index, index + 2);
-      if (y > 210) { pdf.addPage(); y = 18; }
-      for (const [offset, photo] of pair.entries()) {
-        const image = await loadImage(photo.url);
-        const x = offset === 0 ? 16 : 108;
-        if (image) pdf.addImage(image.dataUrl, image.type === 'png' ? 'PNG' : 'JPEG', x, y, 82, 58, undefined, 'FAST');
-        pdf.setFont('helvetica', 'normal');
-        pdf.setFontSize(7);
-        pdf.text(pdf.splitTextToSize(`${index + offset + 1}. ${(photo.caption || 'Registro fotográfico').toUpperCase()}`, 82) as string[], x, y + 63);
+  switch (key) {
+    case 'generalidades':
+      if (report.type === 'imagenes') { w.keyValue(generalRows(d)); if (report.objective) w.text(report.objective); return; }
+      w.h2(`${n}.1 Objetivo del informe`); w.text(report.objective || '[Objetivo del informe]', { italic: !report.objective, color: report.objective ? INK : GREY });
+      w.h2(`${n}.2 Alcance`); w.text(report.scope || '[Alcance]', { italic: !report.scope, color: report.scope ? INK : GREY });
+      w.h2(`${n}.3 Antecedentes del cliente y de la instalación`); w.keyValue(generalRows(d));
+      w.h2(`${n}.4 Normas y estándares aplicables`);
+      w.bullet('Ley General de Servicios Eléctricos y normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).');
+      report.norms.forEach(norm => w.bullet(norm));
+      return;
+    case 'instrumentos':
+      w.text('Se deja constancia de los instrumentos empleados y de su certificado de calibración vigente.');
+      w.y += 2;
+      w.table([{ label: 'Instrumento', w: 30 }, { label: 'Marca / modelo', w: 27 }, { label: 'N° de serie', w: 21 }, { label: 'Calibración', w: 22 }],
+        report.instruments.filter(i => i.selected).map(i => [i.name, i.model, i.serialNumber || '', formatDateCL(i.calibrationDate)]), 'No se registraron instrumentos.');
+      return;
+    case 'inspeccion': {
+      w.h2(`${n}.1 Descripción del inmueble y de la instalación existente`);
+      w.text(det.buildingDescription || '[Descripción del inmueble, pisos, ubicación del empalme y tableros.]', { italic: !det.buildingDescription, color: det.buildingDescription ? INK : GREY });
+      w.h2(`${n}.2 Planta o imagen de emplazamiento`);
+      w.image(d.plant, 170, 110, '[No se cargó una planta o imagen de emplazamiento.]');
+      w.h2(`${n}.3 Observaciones`);
+      const cols = [{ label: 'N°', w: 6 }, { label: 'Observación / hallazgo', w: 56 }, { label: 'Norma', w: 23 }, { label: 'Criticidad', w: 15 }];
+      if (report.type === 'inicial' && report.observations.some(o => o.group)) {
+        Array.from(new Set(report.observations.map(o => o.group || 'General'))).forEach(g => {
+          w.text(g, { bold: true, color: [31, 56, 100] });
+          w.y += 1;
+          w.table(cols, observationRows(report.observations.filter(o => (o.group || 'General') === g)), '', pdfSeverity);
+        });
+      } else {
+        w.table(cols, observationRows(report.observations), 'No se registraron observaciones.', pdfSeverity);
       }
-      y += 76;
+      return;
+    }
+    case 'trabajos':
+      w.text(report.type === 'inicial' ? 'Trabajos necesarios para normalizar la instalación según las observaciones indicadas.' : `Detalle de las intervenciones realizadas para levantar las observaciones señaladas en el punto ${sectionNumber(d, 'inspeccion')}.`);
+      w.y += 2;
+      w.table([{ label: 'N°', w: 6 }, { label: 'Descripción del trabajo', w: 58 }, { label: 'Grupo', w: 20 }, { label: 'Estado', w: 16 }], worksRows(report), 'No se registraron trabajos.');
+      w.h2(`${n}.1 Materiales principales utilizados`);
+      w.text(det.materialsPrincipales || '[Marca, sección de conductores, capacidad de protecciones y certificación SEC de cada material.]', { italic: !det.materialsPrincipales, color: det.materialsPrincipales ? INK : GREY });
+      return;
+    case 'memoria': {
+      w.h2(`${n}.1 Cuadro de cargas y cálculo justificativo`);
+      w.table([{ label: 'Circuito', w: 26 }, { label: 'Fases', w: 8 }, { label: 'P (W)', w: 13 }, { label: 'I (A)', w: 12 }, { label: 'Conductor (mm²)', w: 15 }, { label: 'Protección', w: 13 }, { label: 'ΔV (%)', w: 13 }], loadRows(report), 'No se registró cuadro de cargas.');
+      const loads = det.loadCircuits?.length ? summarizeLoads(det.loadCircuits) : null;
+      if (loads && loads.totalW) w.text(`Potencia total instalada: ${loads.totalW.toLocaleString('es-CL')} W (${loads.totalKw.toFixed(2).replace('.', ',')} kW). I = P/(V·cos φ) con 220 V monofásico; I = P/(√3·380 V·cos φ) trifásico; ΔV con ρ Cu = 0,018 Ω·mm²/m, límite 3 %.`, { size: 8.5, color: [80, 80, 80] });
+      w.h2(`${n}.2 Esquema unilineal`);
+      w.image(d.schema, 178, 140, '[No se cargó un esquema unilineal.]');
+      if (d.calc) { w.h2(`${n}.3 Cálculos adjuntos`); w.image(d.calc, 178, 140, ''); }
+      return;
+    }
+    case 'ensayos': {
+      const types: TestType[] = ['continuidad', 'aislacion', 'tierra', 'bucle', 'diferencial'];
+      types.forEach((type, i) => {
+        w.h2(`${n}.${i + 1} ${TEST_LABELS[type]}`);
+        w.text(TEST_METHOD_TEXT[type], { size: 8.5 });
+        w.y += 1.5;
+        w.table([{ label: 'Circuito / punto de medición', w: 34 }, { label: 'Valor medido', w: 20 }, { label: 'Criterio', w: 26 }, { label: 'Resultado', w: 20 }],
+          testsOf(report, type).map(t => [t.circuit || t.label, t.value ? `${t.value} ${t.unit}` : '—', criterionLabel(t), resultLabel(t)]), 'Ensayo no registrado.', pdfResult);
+        if (type === 'tierra' && (det.groundingMethod || det.groundingDistanceC || det.groundingSoil)) {
+          w.keyValue([
+            ['Método', det.groundingMethod || 'Caída de potencial, configuración de tres electrodos'],
+            ['Distancia electrodo C', det.groundingDistanceC ? `${det.groundingDistanceC} m` : ''],
+            ['Distancia electrodo P (62 %)', det.groundingDistanceP ? `${det.groundingDistanceP} m` : ''],
+            ['Tipo de terreno / condición', det.groundingSoil || ''],
+          ]);
+        }
+      });
+      return;
+    }
+    case 'fotos': {
+      if (!d.photos.length) { w.text('No se registraron fotografías.', { italic: true, color: GREY }); return; }
+      const colW = (w.width - 6) / 2;
+      const boxH = 64;
+      for (let i = 0; i < d.photos.length; i += 2) {
+        w.ensure(boxH + 14);
+        const pair = d.photos.slice(i, i + 2);
+        pair.forEach((p, k) => {
+          const x = w.M + k * (colW + 6);
+          w.pdf.setDrawColor(200, 200, 200);
+          w.pdf.rect(x, w.y, colW, boxH + 11);
+          if (p.image) {
+            const s = fitInside(p.image.width, p.image.height, colW - 4, boxH - 2);
+            w.pdf.addImage(p.image.dataUrl, p.image.type === 'png' ? 'PNG' : 'JPEG', x + (colW - s.width) / 2, w.y + 2 + (boxH - 2 - s.height) / 2, s.width, s.height, undefined, 'FAST');
+          }
+          w.pdf.setFont('helvetica', 'bold');
+          w.pdf.setFontSize(7.5);
+          w.pdf.setTextColor(...INK);
+          w.pdf.text(w.pdf.splitTextToSize(`FOTO N° ${i + k + 1}${p.caption ? ` – ${p.caption.toUpperCase()}` : ''}`, colW - 4) as string[], x + colW / 2, w.y + boxH + 4, { align: 'center' });
+        });
+        w.y += boxH + 15;
+      }
+      return;
+    }
+    case 'conclusiones':
+      d.conclusions.split('\n').filter(Boolean).forEach(p => { w.text(p); w.y += 1.5; });
+      w.h2(`${n}.1 Recomendaciones y trabajos pendientes`);
+      d.recommendations.forEach(r => w.bullet(r));
+      return;
+    case 'declaracion':
+      w.text('Se deja constancia de que las observaciones y trabajos señalados en el presente informe corresponden al estado verificado de la instalación a la fecha de inspección. La ejecución o postergación de las mejoras indicadas, así como el uso posterior de la instalación, son de responsabilidad del propietario o mandante, conforme a la normativa vigente de la Superintendencia de Electricidad y Combustibles (SEC).');
+      return;
+    case 'firmas': {
+      w.ensure(50);
+      const colW = w.width / 2;
+      const top = w.y + 4;
+      const block = (x: number, img: LoadedImage | null, name: string, roles: string[]) => {
+        let y = top;
+        if (img) {
+          const s = fitInside(img.width, img.height, 50, 20);
+          w.pdf.addImage(img.dataUrl, img.type === 'png' ? 'PNG' : 'JPEG', x + (colW - s.width) / 2, y + 20 - s.height, s.width, s.height);
+        }
+        y += 23;
+        w.pdf.setDrawColor(80, 80, 80);
+        w.pdf.line(x + 12, y, x + colW - 12, y);
+        w.pdf.setFont('helvetica', 'bold'); w.pdf.setFontSize(9); w.pdf.setTextColor(...INK);
+        w.pdf.text(name || '[Nombre]', x + colW / 2, y + 5, { align: 'center' });
+        w.pdf.setFont('helvetica', 'normal'); w.pdf.setFontSize(8);
+        roles.filter(Boolean).forEach((r, i) => w.pdf.text(r, x + colW / 2, y + 9.5 + i * 4, { align: 'center' }));
+      };
+      block(w.M, d.signature, issuer.personName, [issuer.licenseClass ? `Instalador Eléctrico Clase ${issuer.licenseClass}` : '', issuer.personRut ? `RUT ${issuer.personRut}` : '', issuer.companyName]);
+      block(w.M + colW, null, det.reviewerName || '', [det.reviewerRole || 'Revisor / mandante']);
+      w.y = top + 45;
     }
   }
+}
 
-  y = pdfHeading(pdf, '8. CONCLUSIONES', y + 8);
-  y = addPdfText(pdf, r.conclusions || (report.worksPending.length ? report.worksPending.map(i => i.text).join(' ') : '[Resumen del estado de la instalación y recomendaciones.]'), y);
-  y = pdfHeading(pdf, '8.1 Trabajos pendientes / recomendaciones', y + 4, 2);
-  const recommendations = r.recommendations?.length ? r.recommendations : report.worksPending.map(item => item.text);
-  y = addPdfText(pdf, recommendations.length ? recommendations.map(item => `• ${item}`).join('\n') : '• [Recomendación]', y);
-  y = pdfHeading(pdf, '9. DECLARACIÓN DE RESPONSABILIDAD', y + 8);
-  y = addPdfText(pdf, 'Se deja constancia de que las observaciones y trabajos señalados corresponden al estado verificado de la instalación a la fecha de inspección, conforme a la normativa vigente de la SEC.', y);
-  y = pdfHeading(pdf, '10. FIRMAS', y + 8);
-  pdfTable(pdf, ['Instalador responsable', 'Revisor / mandante'], [[
-    `${creator.name || '[Nombre]'} - Clase ${creator.licenseClass || '[ ]'}`,
-    r.reviewerName || '[Nombre y cargo]',
-  ]], y);
+async function buildPdf(d: PreparedData): Promise<Blob> {
+  const { report, issuer } = d;
+  const w = new PdfWriter();
+  const pdf = w.pdf;
+  const det = report.details ?? {};
 
-  pdf.addPage();
-  y = pdfHeading(pdf, 'ANEXOS', 22);
-  y = addPdfText(pdf, '• Anexo A: Certificados de calibración de instrumentos.', y);
-  y = addPdfText(pdf, '• Anexo B: Certificados de materiales y protecciones (SEC).', y);
-  y = addPdfText(pdf, '• Anexo C: Planos y esquema unilineal en tamaño original.', y);
-  y = addPdfText(pdf, '• Anexo D: Declaración de instalación eléctrica (TE-1 / TE-2), cuando corresponda.', y);
-  addPdfText(pdf, '• Anexo E: Registro fotográfico ampliado.', y);
+  // Portada
+  w.y = 22;
+  if (d.logo) w.image(d.logo, 60, 22, '');
+  w.y = Math.max(w.y + 6, 50);
+  w.text(reportTypeLabel(report.type), { size: 17, bold: true, color: BLUE, align: 'center', lineH: 8 });
+  w.text('INSTALACIÓN ELÉCTRICA', { size: 12, bold: true, color: BLUE, align: 'center', lineH: 7 });
+  w.y += 6;
+  w.text(reportTitle(report).toUpperCase(), { size: 13, bold: true, align: 'center', lineH: 6.5 });
+  w.y += 2;
+  w.text(ubicacion(report) || '[Dirección – Comuna – Región]', { align: 'center', size: 10 });
+  if (coordenadas(report)) w.text(`Coordenadas: ${coordenadas(report)}`, { align: 'center', size: 8.5, color: [90, 90, 90] });
+  if (report.installationType) w.text(report.installationType, { align: 'center', italic: true, size: 10 });
+  w.y += 5;
+  if (d.cover) {
+    const s = fitInside(d.cover.width, d.cover.height, 160, Math.min(100, 232 - w.y));
+    pdf.addImage(d.cover.dataUrl, d.cover.type === 'png' ? 'PNG' : 'JPEG', (w.W - s.width) / 2, w.y, s.width, s.height, undefined, 'FAST');
+    w.y += s.height + 6;
+  } else {
+    w.text('[Fotografía de fachada principal]', { italic: true, color: GREY, align: 'center' });
+    w.y += 4;
+  }
+  w.y = Math.max(w.y, 238);
+  w.table(
+    [{ label: 'Fecha', w: 25 }, { label: 'Revisión', w: 25 }, { label: 'Preparado por', w: 25 }, { label: 'Revisado / V°B°', w: 25 }],
+    [[formatDateCL(report.date) || '—', `Rev. ${det.revisionNumber || '00'}`, [issuer.personName, issuer.licenseClass && `Clase ${issuer.licenseClass}`].filter(Boolean).join('\n') || '—', [det.reviewerName, det.reviewerRole].filter(Boolean).join('\n') || '—']],
+    '',
+  );
+  w.text([issuer.companyName, issuer.companyRut && `RUT ${issuer.companyRut}`].filter(Boolean).join(' · '), { align: 'center', size: 8, color: [90, 90, 90] });
 
-  for (let page = 1; page <= pdf.getNumberOfPages(); page += 1) {
-    pdf.setPage(page);
-    pdf.setDrawColor(191, 191, 191);
-    pdf.line(14, 12, 196, 12);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7);
-    pdf.setTextColor(128, 128, 128);
-    pdf.text(`Informe técnico de verificación eléctrica - ${reportTitle(report)} - Rev. ${r.revisionNumber ?? '00'}`, 196, 9, { align: 'right' });
-    pdf.line(14, 286, 196, 286);
-    pdf.text(`Página ${page} de ${pdf.getNumberOfPages()}`, 105, 291, { align: 'center' });
+  // Índice (se rellena al final con las páginas reales)
+  let indexPage = 0;
+  if (d.options.includeIndex && report.type !== 'imagenes') {
+    w.newPage();
+    indexPage = w.page();
   }
 
-  pdf.save(`${cleanFilename(options.filename)}.pdf`);
+  d.plan.forEach(({ key }, i) => {
+    if (i === 0 || key === 'ensayos' || key === 'fotos' || key === 'memoria' || key === 'conclusiones') w.newPage();
+    pdfSection(w, d, key);
+  });
+
+  if (indexPage) {
+    pdf.setPage(indexPage);
+    let y = 24;
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(13); pdf.setTextColor(...BLUE);
+    pdf.text('ÍNDICE', w.M, y);
+    pdf.setDrawColor(...BLUE); pdf.line(w.M, y + 2, w.W - w.M, y + 2);
+    y += 10;
+    w.toc.forEach(entry => {
+      if (y > 275) return;
+      pdf.setFont('helvetica', entry.level === 1 ? 'bold' : 'normal');
+      pdf.setFontSize(entry.level === 1 ? 9.5 : 8.5);
+      pdf.setTextColor(...INK);
+      const x = w.M + (entry.level === 2 ? 6 : 0);
+      const label = pdf.splitTextToSize(entry.title, 150 - (x - w.M))[0] as string;
+      pdf.text(label, x, y);
+      const labelEnd = x + pdf.getTextWidth(label) + 2;
+      const pageX = w.W - w.M;
+      pdf.setTextColor(...GREY);
+      const dotsWidth = pageX - 8 - labelEnd;
+      if (dotsWidth > 4) pdf.text('.'.repeat(Math.floor(dotsWidth / pdf.getTextWidth('.'))), labelEnd, y);
+      pdf.setTextColor(...INK);
+      pdf.text(String(entry.page), pageX, y, { align: 'right' });
+      y += entry.level === 1 ? 6.5 : 5.2;
+    });
+  }
+
+  // Encabezado y pie (desde la página 2)
+  const total = pdf.getNumberOfPages();
+  for (let p = 2; p <= total; p += 1) {
+    pdf.setPage(p);
+    pdf.setDrawColor(191, 191, 191);
+    pdf.setLineWidth(0.3);
+    pdf.line(w.M, 13, w.W - w.M, 13);
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7); pdf.setTextColor(...BLUE);
+    pdf.text(issuer.companyName, w.M, 10);
+    pdf.setFont('helvetica', 'normal'); pdf.setTextColor(128, 128, 128);
+    pdf.text(`${reportTitle(report)} – Rev. ${det.revisionNumber || '00'}`.slice(0, 90), w.W - w.M, 10, { align: 'right' });
+    pdf.line(w.M, 286, w.W - w.M, 286);
+    pdf.text(`Página ${p} de ${total}`, w.W / 2, 291, { align: 'center' });
+  }
+  return pdf.output('blob');
 }
 
 // ---------------------------------------------------------------------------
-// API pública (sin cambios de firma)
+// API pública
 // ---------------------------------------------------------------------------
 
-export async function exportReport(
-  report: Report,
-  creator: ExportCreator,
-  format: 'pdf' | 'docx',
-  options: ExportOptions,
-): Promise<void> {
-  if (format === 'docx') {
-    await exportDocx(report, creator, options);
-  } else {
-    await exportPdf(report, creator, options);
-  }
+export async function buildReportFile(report: Report, issuer: Issuer, format: 'pdf' | 'docx', options: ExportOptions): Promise<{ blob: Blob; filename: string }> {
+  const prepared = await prepare(report, issuer, options);
+  const blob = format === 'docx' ? await buildDocx(prepared) : await buildPdf(prepared);
+  return { blob, filename: `${cleanFilename(options.filename)}.${format}` };
 }

@@ -12,7 +12,7 @@ const templates: { type: ReportType; title: string; subtitle: string; descriptio
     title: 'Informe de Verificación',
     subtitle: 'Completo',
     description: 'Informe técnico completo con generalidades, inspección inicial, trabajos realizados, esquema unilineal, cálculo justificativo y pruebas de ensayo.',
-    steps: ['Datos generales', 'Normas e instrumentos', 'Inspección inicial', 'Trabajos', 'Esquema y cálculos', 'Pruebas y ensayos', 'Informe fotográfico', 'Revisión'],
+    steps: ['Datos generales', 'Normas e instrumentos', 'Inspección inicial', 'Trabajos', 'Cuadro de cargas', 'Pruebas y ensayos', 'Informe fotográfico', 'Revisión'],
     color: 'from-primary to-primary-light',
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -29,7 +29,7 @@ const templates: { type: ReportType; title: string; subtitle: string; descriptio
     title: 'Informe Inicial',
     subtitle: 'Técnico Detallado',
     description: 'Con índice, observaciones normativas citadas artículo por artículo, trabajos pendientes y trabajos a realizar. Ideal para levantamientos de instalaciones existentes.',
-    steps: ['Datos generales', 'Normas e instrumentos', 'Inspección inicial', 'Trabajos pendientes', 'Esquema', 'Informe fotográfico', 'Revisión'],
+    steps: ['Datos generales', 'Normas e instrumentos', 'Inspección inicial', 'Trabajos pendientes', 'Cuadro de cargas', 'Informe fotográfico', 'Revisión'],
     color: 'from-[#1A4A7A] to-[#2563EB]',
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">

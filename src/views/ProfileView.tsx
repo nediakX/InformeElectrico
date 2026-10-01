@@ -1,13 +1,17 @@
 import { useState, useRef, useEffect } from 'react';
 import { UserProfile, Instrument, LicenseClass } from '../types';
-import { changePassword, CompanyData, getInitials, deleteAccount, fetchInstruments, fetchProfile, saveProfile } from '../lib/auth';
+import { changePassword, CompanyData, getInitials, deleteAccount, fetchInstruments, fetchProfile, saveProfile, signOutEverywhere, syncInstruments } from '../lib/auth';
+import { uploadImage } from '../lib/storage';
+import { checkPassword, formatRut, isValidRut } from '../lib/security';
+import { PasswordStrength } from '../components/SharedComponents';
 
 interface Props {
   user: UserProfile;
-  onUpdate: (u: UserProfile) => void;
+  onUpdate: (u: UserProfile, company: CompanyData, instruments?: Instrument[]) => void;
   onBack: () => void;
-  showToast: (msg: string, type?: 'success' | 'info' | 'error') => void;
+  showToast: (msg: string, type?: 'success' | 'info' | 'error' | 'warning') => void;
   onAccountDeleted: () => void;
+  onSignedOutEverywhere: () => void;
 }
 
 const LICENSE_CLASSES: LicenseClass[] = ['A', 'B', 'D'];
@@ -20,11 +24,13 @@ const LICENSE_DESCRIPTIONS: Record<LicenseClass, string> = {
 
 type ProfileTab = 'personal' | 'empresa' | 'instrumentos' | 'seguridad';
 
-export default function ProfileView({ user, onUpdate, onBack, showToast, onAccountDeleted }: Props) {
+export default function ProfileView({ user, onUpdate, onBack, showToast, onAccountDeleted, onSignedOutEverywhere }: Props) {
   const [tab, setTab] = useState<ProfileTab>('personal');
   const [form, setForm] = useState({ ...user });
   const [company, setCompany] = useState<CompanyData>({ name: '', rut: '', address: '', website: '', logoUrl: '', signatureUrl: '' });
   const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [originalInstruments, setOriginalInstruments] = useState<Instrument[]>([]);
+  const [saving, setSaving] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
   const [firmUrl, setFirmUrl] = useState('');
   const logoRef = useRef<HTMLInputElement>(null);
@@ -46,6 +52,7 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
       setLogoUrl(profile.company.logoUrl);
       setFirmUrl(profile.company.signatureUrl);
       setInstruments(loadedInstruments);
+      setOriginalInstruments(loadedInstruments);
     }).catch(error => {
       if (active) showToast(`No se pudieron cargar los datos del perfil: ${(error as Error).message}`, 'error');
     });
@@ -54,7 +61,7 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
 
   const handleChangePassword = async () => {
     if (!currentPassword) return showToast('Ingresa tu contraseña actual.', 'error');
-    if (newPassword.length < 8) return showToast('La nueva contraseña debe tener al menos 8 caracteres.', 'error');
+    if (!checkPassword(newPassword, [user.email, user.name]).acceptable) return showToast('La nueva contraseña no es suficientemente segura.', 'error');
     if (newPassword !== confirmNewPassword) return showToast('Las contraseñas nuevas no coinciden.', 'error');
 
     setChangingPassword(true);
@@ -75,15 +82,23 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
   const patchCompany = (p: Partial<typeof company>) => { setCompany(c => ({ ...c, ...p })); setDirty(true); };
 
   const handleSave = async () => {
+    if (form.rut && !isValidRut(form.rut)) return showToast('El RUT del instalador no es válido.', 'error');
+    if (company.rut && !isValidRut(company.rut)) return showToast('El RUT de la empresa no es válido.', 'error');
+    setSaving(true);
     try {
-      const nextUser = { ...user, ...form };
+      const nextUser = { ...user, ...form, email: user.email, company: company.name };
       const nextCompany = { ...company, logoUrl, signatureUrl: firmUrl };
       await saveProfile(user.id, nextUser, nextCompany);
-      onUpdate(nextUser);
+      const syncedInstruments = await syncInstruments(user.id, instruments, originalInstruments);
+      setInstruments(syncedInstruments);
+      setOriginalInstruments(syncedInstruments);
+      onUpdate(nextUser, nextCompany, syncedInstruments);
       setDirty(false);
       showToast('Perfil actualizado correctamente', 'success');
     } catch (error) {
       showToast(`No se pudo guardar el perfil: ${(error as Error).message}`, 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -186,14 +201,16 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
               </Field>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="RUT">
-                  <Input value={form.rut} onChange={e => patch({ rut: e.target.value })} placeholder="12.345.678-9" />
+                  <Input value={form.rut} onChange={e => patch({ rut: e.target.value })} onBlur={() => form.rut && patch({ rut: formatRut(form.rut) })} maxLength={12} placeholder="12.345.678-9" />
+                  {form.rut.length > 3 && !isValidRut(form.rut) && <p className="mt-1 text-xs text-warning">RUT inválido.</p>}
                 </Field>
                 <Field label="Teléfono">
                   <Input value={form.phone} onChange={e => patch({ phone: e.target.value })} placeholder="+56 9 1234 5678" />
                 </Field>
               </div>
               <Field label="Correo electrónico">
-                <Input type="email" value={form.email} onChange={e => patch({ email: e.target.value })} placeholder="instalador@empresa.cl" />
+                <Input type="email" value={user.email} readOnly disabled className="opacity-70 cursor-not-allowed" />
+                <p className="mt-1 text-xs text-slate-400">El correo de acceso no se puede cambiar desde aquí.</p>
               </Field>
             </Section>
 
@@ -233,11 +250,11 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
           <>
             <Section title="Datos de la empresa" subtitle="Aparece en la portada del informe">
               <Field label="Nombre de la empresa">
-                <Input value={company.name} onChange={e => patchCompany({ name: e.target.value })} placeholder="Electrotécnica Sur Ltda." />
+                <Input value={company.name} onChange={e => patchCompany({ name: e.target.value })} placeholder="CM Ingenierías Corporativas SpA" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="RUT empresa">
-                  <Input value={company.rut} onChange={e => patchCompany({ rut: e.target.value })} placeholder="76.543.210-K" />
+                  <Input value={company.rut} onChange={e => patchCompany({ rut: e.target.value })} onBlur={() => company.rut && patchCompany({ rut: formatRut(company.rut) })} maxLength={12} placeholder="77.716.692-1" />
                 </Field>
                 <Field label="Sitio web">
                   <Input value={company.website} onChange={e => patchCompany({ website: e.target.value })} placeholder="www.empresa.cl" />
@@ -257,6 +274,9 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
                   onUpload={url => { setLogoUrl(url); setDirty(true); }}
                   onClear={() => { setLogoUrl(''); setDirty(true); }}
                   inputRef={logoRef}
+                  userId={user.id}
+                  folder="empresa"
+                  onError={msg => showToast(msg, 'error')}
                   icon={
                     <svg className="w-7 h-7 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                       <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>
@@ -271,6 +291,9 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
                   onUpload={url => { setFirmUrl(url); setDirty(true); }}
                   onClear={() => { setFirmUrl(''); setDirty(true); }}
                   inputRef={firmRef}
+                  userId={user.id}
+                  folder="empresa"
+                  onError={msg => showToast(msg, 'error')}
                   icon={
                     <svg className="w-7 h-7 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                       <path d="M20 20H7L3 3"/><path d="M6.5 17.5C8 16 8 13 9.5 10s3.5-4 5-3.5S17 9 17 11.5c0 3-2 5-3.5 5S11 15 11 13c0-2 2-3 4-2"/>
@@ -310,11 +333,25 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
                         )}
                       </button>
                       <div className="flex-1 min-w-0 space-y-2">
-                        <p className={`text-sm font-semibold ${inst.selected ? 'text-primary' : 'text-slate-500'}`}>
-                          {inst.name}
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={inst.name}
+                            onChange={e => { setInstruments(ins => ins.map(i => i.id === inst.id ? { ...i, name: e.target.value } : i)); setDirty(true); }}
+                            aria-label="Nombre del instrumento"
+                            className={`flex-1 min-w-0 bg-transparent text-sm font-semibold outline-none border-b border-transparent focus:border-slate-200 ${inst.selected ? 'text-primary' : 'text-slate-500'}`}
+                          />
+                          <button type="button" onClick={() => { setInstruments(ins => ins.filter(i => i.id !== inst.id)); setDirty(true); }} className="text-xs text-slate-400 hover:text-danger">Quitar</button>
+                        </div>
                         {inst.selected ? (
-                          <div className="grid grid-cols-2 gap-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-500 mb-1 block">N° de serie</label>
+                              <input
+                                value={inst.serialNumber ?? ''}
+                                onChange={e => { setInstruments(ins => ins.map(i => i.id === inst.id ? { ...i, serialNumber: e.target.value } : i)); setDirty(true); }}
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-primary/40 bg-white font-mono"
+                              />
+                            </div>
                             <div>
                               <label className="text-xs text-slate-500 mb-1 block">Modelo</label>
                               <input
@@ -365,12 +402,13 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
 
         {tab === 'seguridad' && (
           <>
-            <Section title="Cambiar contraseña" subtitle="Utiliza una contraseña segura de al menos 8 caracteres">
+            <Section title="Cambiar contraseña" subtitle="Mínimo 10 caracteres, combinando mayúsculas, números y símbolos">
               <Field label="Contraseña actual">
                 <Input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="••••••••" />
               </Field>
               <Field label="Nueva contraseña">
-                <Input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="••••••••" />
+                <Input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} autoComplete="new-password" placeholder="••••••••" />
+                <PasswordStrength check={checkPassword(newPassword, [user.email, user.name])} visible={newPassword.length > 0} />
               </Field>
               <Field label="Confirmar nueva contraseña">
                 <Input type="password" value={confirmNewPassword} onChange={e => setConfirmNewPassword(e.target.value)} placeholder="••••••••" />
@@ -384,19 +422,17 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
               </button>
             </Section>
 
-            <Section title="Sesiones activas" subtitle="Dispositivos donde tienes sesión iniciada">
-              <div className="flex items-center gap-3 py-3">
-                <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-success-surface">
-                  <svg className="w-4 h-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-                  </svg>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-slate-700">Sesión actual</p>
-                  <p className="text-xs text-slate-400">Este dispositivo</p>
-                </div>
-                <span className="ml-auto text-xs text-success font-semibold">Activa</span>
-              </div>
+            <Section title="Sesiones" subtitle="Si perdiste un equipo o usaste un computador compartido">
+              <p className="text-xs text-slate-500">La sesión se cierra sola tras 30 minutos sin actividad. Puedes cerrar todas tus sesiones abiertas en otros celulares o computadores.</p>
+              <button
+                onClick={async () => {
+                  try { await signOutEverywhere(); onSignedOutEverywhere(); }
+                  catch (error) { showToast((error as Error).message, 'error'); }
+                }}
+                className="w-full py-2.5 border border-slate-200 hover:border-primary/40 hover:text-primary text-slate-600 font-semibold rounded-xl text-sm transition-colors"
+              >
+                Cerrar sesión en todos los dispositivos
+              </button>
             </Section>
 
             <Section title="Zona de peligro" subtitle="">
@@ -412,7 +448,8 @@ export default function ProfileView({ user, onUpdate, onBack, showToast, onAccou
           <div className="sticky bottom-0 pb-4">
             <button
               onClick={handleSave}
-              className="w-full py-3 bg-primary hover:bg-primary-light text-white font-bold rounded-xl shadow-lg transition-colors flex items-center justify-center gap-2"
+              disabled={saving}
+              className="w-full py-3 disabled:opacity-70 bg-primary hover:bg-primary-light text-white font-bold rounded-xl shadow-lg transition-colors flex items-center justify-center gap-2"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <polyline points="20 6 9 17 4 12"/>
@@ -491,12 +528,25 @@ function Input({ className = '', ...props }: React.InputHTMLAttributes<HTMLInput
   );
 }
 
-function UploadBox({ label, hint, url, onUpload, onClear, inputRef, icon }: {
+function UploadBox({ label, hint, url, onUpload, onClear, inputRef, icon, userId, folder, onError }: {
   label: string; hint: string; url: string;
   onUpload: (url: string) => void; onClear: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   icon: React.ReactElement;
+  userId: string; folder: string; onError: (msg: string) => void;
 }) {
+  const [busy, setBusy] = useState(false);
+  const handle = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      onUpload(await uploadImage(userId, file, folder));
+    } catch (error) {
+      onError(`No se pudo subir la imagen: ${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
   if (url) {
     return (
       <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-50">
@@ -516,11 +566,11 @@ function UploadBox({ label, hint, url, onUpload, onClear, inputRef, icon }: {
     >
       {icon}
       <div>
-        <p className="text-xs font-semibold text-slate-500">{label}</p>
+        <p className="text-xs font-semibold text-slate-500">{busy ? 'Subiendo…' : label}</p>
         <p className="text-xs text-slate-400">{hint}</p>
       </div>
       <input ref={inputRef} type="file" accept="image/*" className="hidden"
-        onChange={e => { const f = e.target.files?.[0]; if (f) onUpload(URL.createObjectURL(f)); }} />
+        onChange={e => { void handle(e.target.files?.[0]); e.target.value = ''; }} />
     </div>
   );
 }
