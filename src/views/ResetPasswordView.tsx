@@ -1,23 +1,31 @@
 import { useState } from 'react';
 import { updatePassword } from '../lib/auth';
+import { checkPassword } from '../lib/security';
+import { PasswordStrength } from '../components/SharedComponents';
 
 interface Props {
+  email?: string;
   onDone: () => void;
+  onCancel: () => void;
   showToast?: (msg: string, type?: 'success' | 'info' | 'error' | 'warning') => void;
 }
 
-export default function ResetPasswordView({ onDone, showToast }: Props) {
+const inputClass = 'w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300';
+
+export default function ResetPasswordView({ email, onDone, onCancel, showToast }: Props) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const check = checkPassword(password, email ? [email] : []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (password.length < 8) {
-      setError('La contraseña debe tener al menos 8 caracteres.');
+    if (!check.acceptable) {
+      setError(`La contraseña no es suficientemente segura: ${check.issues.join(', ').toLowerCase()}.`);
       return;
     }
     if (password !== confirmPassword) {
@@ -41,7 +49,7 @@ export default function ResetPasswordView({ onDone, showToast }: Props) {
       <div className="w-full max-w-sm">
         <div className="flex items-center gap-2 mb-8">
           <div className="w-9 h-9 bg-primary rounded-xl flex items-center justify-center">
-            <svg className="w-5 h-5 text-accent" viewBox="0 0 24 24" fill="currentColor">
+            <svg className="w-5 h-5 text-accent" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
             </svg>
           </div>
@@ -49,63 +57,36 @@ export default function ResetPasswordView({ onDone, showToast }: Props) {
         </div>
 
         <h2 className="text-2xl font-bold text-slate-900 mb-1">Crea tu nueva contraseña</h2>
-        <p className="text-slate-500 text-sm mb-6">Esta será tu contraseña para iniciar sesión de ahora en adelante.</p>
+        <p className="text-slate-500 text-sm mb-6">
+          {email ? <>Para la cuenta <strong className="text-slate-700">{email}</strong>. </> : null}
+          Esta será tu contraseña para iniciar sesión de ahora en adelante.
+        </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">
-              Nueva contraseña
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              autoComplete="new-password"
-              autoFocus
-              placeholder="••••••••"
-              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
-            />
+            <label htmlFor="new-password" className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Nueva contraseña</label>
+            <input id="new-password" type={show ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" autoFocus maxLength={128} placeholder="••••••••" className={inputClass} />
+            <PasswordStrength check={check} visible={password.length > 0} />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">
-              Confirmar nueva contraseña
-            </label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
-              autoComplete="new-password"
-              placeholder="••••••••"
-              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-slate-300"
-            />
+            <label htmlFor="confirm-password" className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Confirmar nueva contraseña</label>
+            <input id="confirm-password" type={show ? 'text' : 'password'} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" maxLength={128} placeholder="••••••••" className={inputClass} />
+            {confirmPassword && confirmPassword !== password && <p className="mt-1 text-xs text-danger">No coincide con la nueva contraseña.</p>}
           </div>
 
-          {error && (
-            <div className="flex items-start gap-2 bg-danger-surface border border-danger/20 rounded-xl px-3.5 py-2.5">
-              <svg className="w-4 h-4 text-danger shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-              </svg>
-              <p className="text-xs text-danger leading-relaxed">{error}</p>
-            </div>
-          )}
+          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+            <input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} className="h-3.5 w-3.5" />
+            Mostrar contraseñas
+          </label>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 bg-primary hover:bg-primary-light text-white font-semibold rounded-xl transition-all flex items-center justify-center gap-2 disabled:opacity-70"
-          >
-            {loading ? (
-              <>
-                <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                </svg>
-                Guardando…
-              </>
-            ) : (
-              'Guardar contraseña'
-            )}
+          {error && <div role="alert" className="bg-danger-surface border border-danger/20 rounded-xl px-3.5 py-2.5"><p className="text-xs text-danger leading-relaxed">{error}</p></div>}
+
+          <button type="submit" disabled={loading} className="w-full py-3 bg-primary hover:bg-primary-light text-white font-semibold rounded-xl transition-all disabled:opacity-70">
+            {loading ? 'Guardando…' : 'Guardar contraseña'}
+          </button>
+          <button type="button" onClick={onCancel} className="w-full text-xs text-slate-500 hover:text-slate-700 font-medium">
+            Cancelar y cerrar sesión
           </button>
         </form>
       </div>
