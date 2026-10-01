@@ -51,6 +51,7 @@ export default function App() {
   const savingRef = useRef(false);
   const pendingSaveRef = useRef<{ data: WizardData; step: number } | null>(null);
   const recoveryRef = useRef(CAME_FROM_RECOVERY);
+  const loadedUserRef = useRef<string | null>(null);
   const profileNoticeUserRef = useRef<string | null>(null);
   const pendingEmailConfirmedToastRef = useRef(CAME_FROM_EMAIL_CONFIRMATION);
 
@@ -86,7 +87,14 @@ export default function App() {
     let active = true;
 
     const applySession = async (userId: string | null, email?: string) => {
+      // supabase-js vuelve a emitir SIGNED_IN al regresar a la pestaña: si es el mismo
+      // usuario ya cargado, no se recarga todo (evita parpadeos y consultas extra).
+      if (userId && userId === loadedUserRef.current) {
+        if (recoveryRef.current) setView('reset');
+        return;
+      }
       if (!userId) {
+        loadedUserRef.current = null;
         if (!active) return;
         setUser(null);
         setCompany(null);
@@ -100,6 +108,7 @@ export default function App() {
         const profileData = await fetchProfile(userId, email);
         const { user: profile } = profileData;
         if (!active) return;
+        loadedUserRef.current = userId;
         setUser(profile);
         setCompany(profileData.company);
         if (pendingEmailConfirmedToastRef.current) {
@@ -119,6 +128,7 @@ export default function App() {
         setView(v => (recoveryRef.current ? 'reset' : v === 'login' ? 'dashboard' : v));
         await loadData(userId);
       } catch (e) {
+        loadedUserRef.current = null; // permite reintentar en el próximo evento de sesión
         if (active) showToast(`Error al cargar el perfil: ${(e as Error).message}`, 'error');
       } finally {
         if (active) setBooting(false);
@@ -222,6 +232,10 @@ export default function App() {
   const handleFinishWizard = async (data: WizardData) => {
     if (!user) return;
     const payload = { ...wizardDataToReport(data), status: 'finalizado' as ReportStatus, wizardStep: 8, coverPhotoUrl: data.photos[0]?.url };
+    // Si hay un autoguardado en curso (por ejemplo, el que crea el borrador), se espera
+    // a que termine para no crear el informe dos veces.
+    for (let i = 0; i < 100 && savingRef.current; i += 1) await new Promise(r => setTimeout(r, 100));
+    pendingSaveRef.current = null;
     try {
       const targetId = editingReportId ?? draftIdRef.current;
       const saved = targetId
@@ -311,11 +325,20 @@ export default function App() {
     const { blob, filename } = await buildReportFile(report, buildIssuer(user, company), format, options);
     if (action === 'share') {
       const file = new File([blob], filename, { type: blob.type });
+      let shared = false;
       if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: report.projectName || 'Informe eléctrico' });
-      } else {
+        try {
+          await navigator.share({ files: [file], title: report.projectName || 'Informe eléctrico' });
+          shared = true;
+        } catch (e) {
+          // Si la persona cancela, no se registra nada. Si el navegador rechaza por
+          // haber pasado mucho tiempo desde el clic (NotAllowedError), se descarga.
+          if ((e as Error).name === 'AbortError') throw e;
+        }
+      }
+      if (!shared) {
         saveAs(blob, filename);
-        showToast('Tu navegador no permite compartir archivos: se descargó el documento.', 'info');
+        showToast('No se pudo abrir el menú de compartir: se descargó el documento.', 'info');
       }
     } else {
       saveAs(blob, filename);

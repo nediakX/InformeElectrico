@@ -52,13 +52,16 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
   const [quoteId, setQuoteId] = useState<string | undefined>(quote?.id);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
-  const [dirty, setDirty] = useState(false);
+  // Referencia = lo que está guardado en la nube. Una cotización nueva o un
+  // borrador recuperado del dispositivo cuentan como cambios pendientes.
+  const initialJson = useRef(quote ? JSON.stringify(quote.data) : '');
+  const [dirty, setDirty] = useState(() => JSON.stringify(data) !== initialJson.current);
   const [showCatalog, setShowCatalog] = useState(false);
-  const firstRender = useRef(true);
   const totals = useMemo(() => computeQuote(data), [data]);
 
   useEffect(() => {
-    if (firstRender.current) { firstRender.current = false; return; }
+    // Comparación por contenido: en StrictMode el efecto corre dos veces al montar.
+    if (JSON.stringify(data) === initialJson.current) return;
     setDirty(true);
     try { localStorage.setItem(draftKey, JSON.stringify(data)); } catch { /* storage lleno */ }
   }, [data, draftKey]);
@@ -106,6 +109,7 @@ export default function QuoteFormView({ report, user, issuer, quote, allQuotes, 
     try {
       const saved = await saveQuote(user.id, { id: quoteId, reportId: report.id, status, data, total: totals.total });
       setQuoteId(saved.id);
+      initialJson.current = JSON.stringify(data);
       onSaved(saved);
       setDirty(false);
       try {

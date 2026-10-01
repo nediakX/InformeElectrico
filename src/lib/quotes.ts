@@ -1,3 +1,4 @@
+import { uid } from './uid';
 import { supabase } from './supabase';
 import { Quote, QuoteCategory, QuoteData, QuoteLine, QuoteStatus, Report, UserProfile } from '../types';
 import { correctiveWorkFor, summarizeLoads, formatMm2 } from './electrical';
@@ -120,7 +121,7 @@ export function amountInWords(value: number): string {
 
 export function newQuoteLine(partial: Partial<QuoteLine> = {}): QuoteLine {
   return {
-    id: `ql-${crypto.randomUUID().slice(0, 8)}`,
+    id: `ql-${uid().slice(0, 8)}`,
     section: '1.0 Suministro e instalación',
     category: 'Materiales',
     description: '',
@@ -296,7 +297,7 @@ export async function saveQuote(userId: string, quote: Omit<Quote, 'id' | 'updat
     quotesTableAvailable = false;
   }
   const quotes = readLocalQuotes(userId);
-  const saved: Quote = { ...quote, id: quote.id ?? `local-${crypto.randomUUID()}`, updatedAt: new Date().toISOString() };
+  const saved: Quote = { ...quote, id: quote.id ?? `local-${uid()}`, updatedAt: new Date().toISOString() };
   writeLocalQuotes(userId, [saved, ...quotes.filter(q => q.id !== saved.id)]);
   return saved;
 }

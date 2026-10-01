@@ -1,3 +1,4 @@
+import { uid } from '../lib/uid';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ReportType, WizardData, Instrument, TestResult, PhotoItem, VoltageLevel, UserProfile, ReportDetails, LoadCircuit, TestType } from '../types';
 import { WizardProgress, AutoSaveIndicator, BulletEditor, PhotoCard, TestResultRow, SaveState } from '../components/SharedComponents';
@@ -75,7 +76,7 @@ const TEST_METHODS: Record<TestType, string> = {
 };
 
 const makeTest = (type: TestType, n = 1): TestResult => ({
-  id: `t-${type}-${crypto.randomUUID().slice(0, 6)}`,
+  id: `t-${type}-${uid().slice(0, 6)}`,
   type,
   label: `${{ continuidad: 'Continuidad', aislacion: 'Aislación', tierra: 'Puesta a tierra', bucle: 'Bucle de falla', diferencial: 'Diferencial' }[type]}${n > 1 ? ` ${n}` : ''}`,
   value: '',
@@ -142,10 +143,23 @@ export default function WizardView({ reportType, user, initialData, profileInstr
     if (storageKey) {
       try { localDraft = JSON.parse(localStorage.getItem(storageKey) || '{}')?.data ?? {}; } catch { localDraft = {}; }
     }
-    const base = { ...defaultWizardData(profileInstruments), ...localDraft, ...initialData };
+    // Las claves con valor undefined (p. ej. instrumentos o ensayos vacíos) no deben pisar los valores por defecto.
+    const defined = <T extends object>(obj: T | undefined): Partial<T> =>
+      Object.fromEntries(Object.entries(obj ?? {}).filter(([, v]) => v !== undefined && v !== null)) as Partial<T>;
+    const defaults = defaultWizardData(profileInstruments);
+    const base = { ...defaults, ...defined(localDraft), ...defined(initialData) };
+    const listOr = <T,>(list: T[] | undefined, fallback: T[]) => (Array.isArray(list) && list.length ? list : fallback);
     return {
       ...base,
-      details: { ...defaultWizardData(profileInstruments).details, ...localDraft.details, ...initialData?.details },
+      instruments: listOr(base.instruments, defaults.instruments),
+      tests: listOr(base.tests, defaults.tests),
+      norms: Array.isArray(base.norms) ? base.norms : defaults.norms,
+      observations: base.observations ?? [],
+      worksRealized: base.worksRealized ?? [],
+      worksPending: base.worksPending ?? [],
+      worksTodo: base.worksTodo ?? [],
+      photos: base.photos ?? [],
+      details: { ...defaults.details, ...localDraft.details, ...initialData?.details },
       objective: base.objective || DEFAULT_OBJECTIVES[reportType],
       scope: base.scope || DEFAULT_SCOPES[reportType],
     };
@@ -181,9 +195,13 @@ export default function WizardView({ reportType, user, initialData, profileInstr
   }, [onSaveDraft]);
 
   // Autoguardado en la nube 2,5 s después del último cambio.
-  const firstRender = useRef(true);
+  // Se compara contra el último estado guardado (no basta con "primer render":
+  // en StrictMode los efectos corren dos veces y se crearía un borrador vacío).
+  const lastSavedJson = useRef(JSON.stringify(data));
   useEffect(() => {
-    if (firstRender.current) { firstRender.current = false; return; }
+    const json = JSON.stringify(data);
+    if (json === lastSavedJson.current) return;
+    lastSavedJson.current = json;
     dirtyRef.current = true;
     const timer = setTimeout(() => void saveNow(), 2500);
     return () => clearTimeout(timer);
@@ -213,7 +231,7 @@ export default function WizardView({ reportType, user, initialData, profileInstr
   const updateDetails: UpdateDetails = useCallback(patch => setData(d => ({ ...d, details: { ...d.details, ...patch } })), []);
 
   const goTo = (target: number) => {
-    void saveNow();
+    if (dirtyRef.current) void saveNow();
     setStep(Math.min(Math.max(1, target), totalSteps));
     window.scrollTo(0, 0);
   };
@@ -280,7 +298,7 @@ export default function WizardView({ reportType, user, initialData, profileInstr
       <div className="z-[1000] sticky bottom-0 bg-white border-t border-slate-200 shadow-lg">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <button
-            onClick={async () => { await saveNow(); onBack(); }}
+            onClick={async () => { if (dirtyRef.current) await saveNow(); onBack(); }}
             className="px-4 py-2.5 text-sm text-slate-500 hover:text-primary border border-slate-200 rounded-xl font-medium transition-colors"
           >
             Guardar y salir
@@ -581,7 +599,7 @@ function Step2Norms({ data, update, reportType }: { data: WizardData; update: Up
             );
           })}
         </div>
-        <button type="button" onClick={() => update({ instruments: [...data.instruments, { id: `inst-${crypto.randomUUID().slice(0, 6)}`, name: 'Otro instrumento', model: '', selected: true, calibrationDate: '' }] })} className="mt-3 text-xs font-semibold text-primary hover:text-primary-light">
+        <button type="button" onClick={() => update({ instruments: [...data.instruments, { id: `inst-${uid().slice(0, 6)}`, name: 'Otro instrumento', model: '', selected: true, calibrationDate: '' }] })} className="mt-3 text-xs font-semibold text-primary hover:text-primary-light">
           + Agregar instrumento para este informe
         </button>
       </Card>
@@ -891,7 +909,7 @@ function StepPhotos({ data, update, userId }: { data: WizardData; update: Update
       try {
         const { url } = await persistImage(userId, file, 'fotos');
         const current = photosRef.current;
-        const photo: PhotoItem = { id: `ph-${crypto.randomUUID().slice(0, 8)}`, url, caption: '', order: current.length };
+        const photo: PhotoItem = { id: `ph-${uid().slice(0, 8)}`, url, caption: '', order: current.length };
         photosRef.current = [...current, photo];
         update({ photos: photosRef.current });
       } catch (e) {

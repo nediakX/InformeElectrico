@@ -114,27 +114,40 @@ export function useIdleTimeout(enabled: boolean, timeoutMs: number, onIdle: () =
 
   useEffect(() => {
     if (!enabled) return;
-    let idleTimer: ReturnType<typeof setTimeout>;
-    let warnTimer: ReturnType<typeof setTimeout>;
-    let last = 0;
+    // Se guarda la hora de la última actividad y se revisa periódicamente: los
+    // temporizadores largos se congelan en pestañas en segundo plano o con el
+    // celular bloqueado, así que al volver se compara contra el reloj real.
+    let lastActivity = Date.now();
+    let warned = false;
+    let fired = false;
 
-    const reset = () => {
-      const now = Date.now();
-      if (now - last < 1000) return; // evita reprogramar en cada movimiento del mouse
-      last = now;
-      clearTimeout(idleTimer);
-      clearTimeout(warnTimer);
-      if (timeoutMs > 60_000) warnTimer = setTimeout(() => warnRef.current?.(), timeoutMs - 60_000);
-      idleTimer = setTimeout(() => idleRef.current(), timeoutMs);
+    const check = () => {
+      if (fired) return;
+      const idle = Date.now() - lastActivity;
+      if (idle >= timeoutMs) {
+        fired = true;
+        idleRef.current();
+      } else if (!warned && timeoutMs > 60_000 && idle >= timeoutMs - 60_000) {
+        warned = true;
+        warnRef.current?.();
+      }
+    };
+    const activity = () => {
+      lastActivity = Date.now();
+      warned = false;
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
     };
 
-    const events = ['mousemove', 'keydown', 'pointerdown', 'scroll', 'touchstart', 'visibilitychange'];
-    events.forEach(e => window.addEventListener(e, reset, { passive: true }));
-    reset();
+    const events = ['mousemove', 'keydown', 'pointerdown', 'scroll', 'touchstart'];
+    events.forEach(e => window.addEventListener(e, activity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = setInterval(check, 15_000);
     return () => {
-      clearTimeout(idleTimer);
-      clearTimeout(warnTimer);
-      events.forEach(e => window.removeEventListener(e, reset));
+      clearInterval(timer);
+      events.forEach(e => window.removeEventListener(e, activity));
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [enabled, timeoutMs]);
 }

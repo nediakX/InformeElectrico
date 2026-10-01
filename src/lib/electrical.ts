@@ -1,3 +1,4 @@
+import { uid } from './uid';
 import { BulletItem, LoadCircuit, Severity, TestResult, TestType } from '../types';
 
 // ─── Cuadro de cargas ───────────────────────────────────────────────────────
@@ -120,7 +121,7 @@ export function summarizeLoads(circuits: LoadCircuit[]) {
 
 export function newLoadCircuit(partial: Partial<LoadCircuit> = {}): LoadCircuit {
   return {
-    id: `lc-${crypto.randomUUID().slice(0, 8)}`,
+    id: `lc-${uid().slice(0, 8)}`,
     name: 'Nuevo circuito',
     powerW: '',
     powerFactor: '1',
@@ -211,7 +212,7 @@ export function correctiveWorkFor(observation: BulletItem): string {
 }
 
 export function newBulletId(): string {
-  return `b-${crypto.randomUUID().slice(0, 8)}`;
+  return `b-${uid().slice(0, 8)}`;
 }
 
 // ─── Conclusiones automáticas ───────────────────────────────────────────────

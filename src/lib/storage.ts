@@ -1,3 +1,4 @@
+import { uid } from './uid';
 import { supabase } from './supabase';
 
 const BUCKET = 'report-photos';
@@ -60,7 +61,7 @@ export async function uploadImage(userId: string, file: File, folder = 'fotos'):
   if (invalid) throw new Error(invalid);
   const body = await compressImage(file);
   const ext = body.type === 'image/jpeg' ? 'jpg' : (file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg');
-  const path = `${userId}/${folder}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  const path = `${userId}/${folder}/${Date.now()}-${uid().slice(0, 8)}.${ext}`;
 
   const { error } = await supabase.storage.from(BUCKET).upload(path, body, {
     cacheControl: '31536000',
