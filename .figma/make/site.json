@@ -1,4 +1,5 @@
 {
+  "language": "es",
   "description": "Streamline the creation and management of electrical inspection reports for electricians, enabling easy editing, photo capture, and export in Word and PDF formats.",
   "robots": {
     "index": false
