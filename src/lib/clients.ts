@@ -33,28 +33,29 @@ export function rutKind(rut: string): RutKind | null {
 }
 
 /** Sin tildes, mayúsculas ni puntuación: "Fábrica de Hornos Ltda." = "fabrica de hornos ltda". */
-const normalizeName = (name: string) =>
-  name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
+const normalizeName = (name: string | null | undefined) =>
+  String(name ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
 
-const keyOf = (name: string, rut: string) => (isValidRut(rut) ? `rut:${cleanRut(rut)}` : `nombre:${normalizeName(name)}`);
+const keyOf = (name: string, rut: string | undefined) => (isValidRut(rut) ? `rut:${cleanRut(rut)}` : `nombre:${normalizeName(name)}`);
 
 interface Entry extends Partial<ClientRecord> { name: string; rut: string; date: string }
 
 export function buildClientDirectory(reports: Report[], quotes: Quote[]): ClientRecord[] {
   const entries: Entry[] = [
     ...reports
-      .filter(r => r.client.trim())
-      .map(r => ({ name: r.client, rut: r.clientRut, address: r.address, commune: r.commune, region: r.region, date: r.lastSaved || r.date })),
+      .filter(r => r.client?.trim())
+      .map(r => ({ name: r.client, rut: r.clientRut ?? '', address: r.address, commune: r.commune, region: r.region, date: r.lastSaved || r.date || '' })),
+    // Las cotizaciones vienen de la base de datos sin validar: una antigua o incompleta no debe romper la app.
     ...quotes
-      .filter(q => q.data.client.name.trim())
+      .filter(q => q.data?.client?.name?.trim())
       .map(q => ({
         name: q.data.client.name,
-        rut: q.data.client.rut,
-        contact: q.data.client.contact,
-        email: q.data.client.email,
-        phone: q.data.client.phone,
-        address: q.data.client.address,
-        date: q.updatedAt || q.data.date,
+        rut: q.data.client.rut ?? '',
+        contact: q.data.client.contact ?? '',
+        email: q.data.client.email ?? '',
+        phone: q.data.client.phone ?? '',
+        address: q.data.client.address ?? '',
+        date: q.updatedAt || q.data.date || '',
       })),
   ];
   // Del más reciente al más antiguo: el primer valor no vacío de cada campo es el vigente.

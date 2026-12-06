@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react';
 
 // ─── RUT chileno ────────────────────────────────────────────────────────────
 
-export function cleanRut(rut: string): string {
-  return rut.replace(/[^0-9kK]/g, '').toUpperCase();
+export function cleanRut(rut: string | null | undefined): string {
+  return String(rut ?? '').replace(/[^0-9kK]/g, '').toUpperCase();
 }
 
 function rutVerifier(body: string): string {
@@ -18,7 +18,7 @@ function rutVerifier(body: string): string {
 }
 
 /** Valida el dígito verificador (módulo 11). */
-export function isValidRut(rut: string): boolean {
+export function isValidRut(rut: string | null | undefined): boolean {
   const clean = cleanRut(rut);
   if (clean.length < 2) return false;
   const body = clean.slice(0, -1);
