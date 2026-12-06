@@ -18,7 +18,10 @@ export default function Step1General({ data, update, updateDetails, reportType, 
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
   const [nameError, setNameError] = useState('');
-  const selectedPoint = data.utmX && data.utmY ? [Number(data.utmY), Number(data.utmX)] as LatLngExpression : null;
+  // Solo coordenadas numéricas válidas: un valor como "-70,66" daría NaN y Leaflet lanzaría un error que deja la pantalla en blanco.
+  const pointLat = Number(String(data.utmY ?? '').replace(',', '.'));
+  const pointLng = Number(String(data.utmX ?? '').replace(',', '.'));
+  const selectedPoint = data.utmX && data.utmY && Number.isFinite(pointLat) && Number.isFinite(pointLng) ? [pointLat, pointLng] as LatLngExpression : null;
   const rutInvalid = data.clientRut.trim().length > 3 && !isValidRut(data.clientRut);
 
   useEffect(() => {
