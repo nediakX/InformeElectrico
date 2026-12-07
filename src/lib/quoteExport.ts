@@ -1,3 +1,4 @@
+import './regeneratorShim'; // debe ir antes de 'exceljs' (evita el error de CSP 'unsafe-eval')
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { jsPDF } from 'jspdf';
